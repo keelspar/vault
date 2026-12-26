@@ -45,7 +45,8 @@ support requests, security reports and the reputation of the original separate.
 
 ## The KSV1 format
 
-The on-disk format is documented publicly. You may implement readers and writers
+The on-disk format is documented publicly in [docs/KSV1-Format.md](docs/KSV1-Format.md).
+You may implement readers and writers
 of KSV1 independently, in any language, under any license, and call it
 "KSV1-compatible". Calling an incompatible container "KSV1" is not allowed.
 

@@ -18,7 +18,7 @@ const WRAPPED_DEK_LEN: usize = 48; // 32-byte DEK + 16-byte Poly1305 tag
 const AAD_WRAP: &[u8] = b"KEELSPAR-KSV1-WRAP";
 const AAD_KCV: &[u8] = b"KEELSPAR-KSV1-KEYID";
 const AAD_DATA: &[u8] = b"KEELSPAR-KSV1-DATA";
-const BODY_HEADER: usize = WRAP_NONCE_LEN + WRAPPED_DEK_LEN + WRAP_NONCE_LEN; // 72
+const BODY_HEADER: usize = WRAP_NONCE_LEN + WRAPPED_DEK_LEN + WRAP_NONCE_LEN; // 96
 
 #[derive(Debug)]
 pub enum Error {

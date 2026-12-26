@@ -1,70 +1,81 @@
 # Roadmap
 
-Versions follow [SemVer 2.0.0](https://semver.org) with a pre-1.0 convention: while the
-major version is `0`, a **breaking change bumps the minor** version, and bug fixes bump the
-patch. Pre-releases carry a suffix: `0.1.0-beta.1`, `0.1.0-beta.2`, `0.2.0-rc.1`.
+Versions follow [SemVer 2.0.0](https://semver.org) with a pre-1.0 convention: while the major
+version is `0`, a **breaking change bumps the minor** version and a fix bumps the patch.
+Pre-releases carry a suffix: `0.1.0-beta.1`, `0.1.0-beta.2`, `0.2.0-rc.1`.
 
 Two version axes exist and must not be confused:
 
 | Axis | Value | Changes when |
 |---|---|---|
 | Product version | `0.1.0-beta.1` | anything ships |
-| Container format | `KSV1` | the on-disk bytes change (never during beta) |
+| Container format | `KSV1` | the on-disk bytes change (never during the beta line) |
 
-A future `KSV2` will be detected by the version and algorithm bytes inside every marker, so
-old readers refuse a newer file instead of misreading it.
+A future `KSV2` would be announced by the version and algorithm bytes inside every marker, so
+old readers reject a newer file instead of misreading it.
+
+The sections below are ordered by what unblocks users, not by what is interesting to write.
+Detailed guidance lives in [`docs/Versioning-and-Roadmap.md`](docs/Versioning-and-Roadmap.md).
 
 ---
 
-## v0.2.0-beta.1 — speed and post-quantum wrap
+## 0.2 — practical scale
 
-- [ ] Fast GF(256) decoder: precomputed log/exp tables, table-driven multiply, SIMD path.
-      Target 300+ MB/s on `open`, up from ~20–40 MB/s today.
-- [ ] Streaming seal/open for multi-gigabyte files (no full-buffer allocation).
-- [ ] Hybrid key wrap **X25519 + ML-KEM-768** behind a flag; markers already reserve 44 bytes
-      for the larger wrapped key. Default stays single-algorithm until the hybrid passes
-      test vectors.
-- [ ] `--password-file` and `--password-stdin` to keep secrets out of process arguments.
+- [ ] **Streaming seal and open.** Files larger than RAM are the most common limitation
+      today: the whole file is buffered, so 5 GB needs ~7 GB free.
+- [ ] **Separate shard files** (`vault.ksv.0 … vault.ksv.n`), so `k` of `n` can live on
+      different disks, machines or providers.
+- [ ] **`--password-file` and `--password-stdin`**, so passphrases stop landing in shell
+      history and process arguments.
+- [ ] **`ksv rekey`** — change the password by re-wrapping the 48-byte DEK, without
+      re-encrypting the payload. The format already supports it.
+- [ ] **Faster decoding.** Sealing runs at 55–88 MB/s on 20 MB containers; decoding is roughly
+      half that because the GF(256) inner loop is the hotspot. Target: 300+ MB/s via
+      precomputed log/exp tables and a table-driven multiply.
+- [ ] **Published test vectors** — a JSON corpus that lets an independent implementation
+      prove itself compatible.
+- [ ] **`cargo-fuzz` targets** for the marker parser and the scanning rule, run in CI.
 
-## v0.3.0-beta.1 — distribution
+## 0.3 — distribution
 
 - [ ] `pip install keelspar` — see below.
 - [ ] `npm install @keelspar/ksv` — see below.
-- [ ] Published format specification + test vectors (a JSON corpus a third party can use to
-      verify an independent implementation).
-- [ ] `cargo-fuzz` targets and a CI benchmark that fails on regressions.
+- [ ] `@keelspar/ksv-wasm` for browsers, Deno and edge workers.
+- [ ] `--json` output for `inspect`, and `ksv verify` with a cron-friendly exit code.
+- [ ] Benchmark baselines in CI, so a performance regression fails a pull request.
+- [ ] Shards addressed by URI (`--shard-uri s3://…`, `file://…`) with one command to report
+      how many shards are reachable.
 
-## v0.4.0-beta.1 — operations
+## 1.0 — the promise becomes permanent
 
-- [ ] Shards across backends: `--shard-uri s3://…`, `--shard-uri file://…`, one command to
-      check how many shards are reachable.
-- [ ] `ksv verify <container>`: full read-back check, exit code suitable for cron.
-- [ ] Machine-readable output (`--json`) for `inspect` and `verify`.
-
-## v1.0.0 — commercial
-
-- [ ] External security review of the format and the implementation.
-- [ ] Stable CLI and library ABI, migration promise across 1.x.
-- [ ] Commercial licensing and support tiers.
+- [ ] **External security review** of the format and the implementation.
+- [ ] **Post-quantum key wrapping** — hybrid X25519 + ML-KEM-768 around the DEK, behind a
+      flag until it passes test vectors. Markers already reserve 44 bytes for the larger
+      wrapped key.
+- [ ] **Format freeze** with a written compatibility guarantee across 1.x.
+- [ ] Stable CLI and library API, with deprecations announced one minor release ahead.
+- [ ] Commercial support and priority-response agreements, for teams that need them.
 
 ---
 
 ## npm and PyPI: the plan
 
+Both packages are wrappers over the same library, published under the same Apache-2.0 terms
+as the crate. Nothing in either package is closed source.
+
 ### PyPI — `keelspar`
 
-Binding route: **PyO3 + maturin** (native extension, not a subprocess wrapper).
+Binding route: **PyO3 + maturin** (a native extension, not a subprocess wrapper).
 
 - [ ] New crate `bindings/python` with `#[pyclass] Vault` exposing `seal`, `open`, `inspect`,
-      `repair`, plus the CLI as a console script entry point.
-- [ ] `abi3-py39` wheels so one wheel per platform covers Python 3.9 → 3.14.
+      `repair`, plus the CLI as a console-script entry point.
+- [ ] `abi3-py39` wheels, so one wheel per platform covers Python 3.9 → 3.14.
 - [ ] Build matrix: `manylinux_2_28_x86_64`, `manylinux_2_28_aarch64`, `musllinux_1_2_x86_64`,
       `macosx_11_0_arm64`, `macosx_10_12_x86_64`, `win_amd64`.
 - [ ] Publish with **PyPI Trusted Publishing** (OIDC, no long-lived tokens in CI).
-- [ ] Name protection: `keelspar` and `ksv` are both unregistered on PyPI today — register
-      both on day one, even if `ksv` is only a redirect package.
-- [ ] Distributing compiled binaries unders a proprietary licence is fine; the wheel is not
-      open source and the licence file must be bundled inside it.
+- [ ] Reserve the names `keelspar` and `ksv` on PyPI on day one, even if `ksv` is only a
+      redirect package.
+- [ ] `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.md` go inside every wheel.
 
 ### npm — `@keelspar/ksv`
 
@@ -78,30 +89,41 @@ Two packages, two different jobs:
 - [ ] napi-rs package with prebuilt binaries for `x86_64-unknown-linux-gnu`,
       `x86_64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`,
       `x86_64-pc-windows-msvc`.
-- [ ] WASM package with an explicit memory caveat documented in the README: WASM cannot
-      guarantee zeroization of key material, so it is for browser-side sealing, not for
-      server key handling.
-- [ ] Publish with npm **trusted publishing** and 2FA; scope `@keelspar` must be registered
-      before the first publish.
-- [ ] Keep the same version number across CLI, PyPI and npm — one tag, three registries,
+- [ ] WASM package with one caveat stated in the README: WASM cannot guarantee zeroization of
+      key material, so it is for sealing in the browser, not for handling keys on a server.
+- [ ] Publish with npm **trusted publishing** and 2FA; the `@keelspar` scope must exist before
+      the first publish.
+- [ ] Keep the same version number across the CLI, PyPI and npm — one tag, three registries,
       released by one workflow.
 
 ### Definition of done for the packages
 
 1. `pip install keelspar` and `npm i @keelspar/ksv` both open a container produced by the
    CLI, byte for byte.
-2. Cross-implementation test: a container sealed from Python, opened from Node, verified
-   against the same SHA-256.
+2. Cross-implementation test: seal from Python, open from Node, verify against the same
+   SHA-256 of the plaintext.
 3. `LICENSE` and `THIRD-PARTY-NOTICES.md` ship inside every package.
 4. Version parity check in CI: the tag `v0.3.0-beta.1` must equal the crate, wheel and npm
    versions, or the release fails.
 
 ---
 
-## Ideas we are considering (not promised)
+## Considered, not promised
 
-- Shard-aware `repair` that can rebuild a container from shards stored on different media.
-- A read-only pure-Python parser for `inspect`, so users can diagnose a container without
+- A read-only pure-Python parser for `inspect`, so a container can be diagnosed without
   installing a binary.
-- Optional compression before encryption (it must be before, or the redundancy leaks).
-- Windows shell extension and a macOS Quick Action.
+- Optional compression before encryption (it must be before, or the redundancy leaks through
+  the ciphertext length).
+- Windows shell integration and a macOS Quick Action.
+- Streaming verify with progress reporting for very large containers.
+
+## Not planned
+
+- A graphical application. The CLI and the library are the product.
+- Any claim of being "stronger than AES". The claim is survivability of data.
+- A hosted service. The binary contains no network code, by design.
+
+## How to influence the order
+
+Open an issue describing your case: how large the files are, where they are stored, what
+damage you actually see. Real constraints reorder this list faster than votes do.

@@ -7,8 +7,30 @@ incrementing the minor version.
 
 ## [Unreleased]
 
-Planned for 0.2.0-beta.1: streaming I/O, faster GF(256) decoding, hybrid X25519 + ML-KEM-768
-key wrap behind a flag, `--password-file`. See [ROADMAP.md](ROADMAP.md).
+### Added
+
+- Documentation in [`docs/`](docs/Home.md): getting started, CLI reference, geometry
+  guidance, threat model, recovery runbook, backup operations, troubleshooting, FAQ, KSV1
+  byte-level specification, build instructions and a repository map.
+
+### Changed
+
+- `THIRD-PARTY-NOTICES.md` is regenerated from `Cargo.lock`: it now lists all 36 crates with
+  their real versions and a role column, instead of an outdated list that named versions the
+  lockfile does not contain.
+- `ROADMAP.md` is rewritten to match the documented release plan and to correct two claims
+  that no longer held: the measured decoding speed and the licensing of the Python and npm
+  packages, which are Apache-2.0 like the crate.
+- `SECURITY.md` no longer recommends a `--password-file` flag that does not exist in 0.1, and
+  no longer promises a bounty tied to "commercial licensing".
+
+### Removed
+
+- `PROJECT.md`, internal working notes that were never meant to be published.
+
+Planned for 0.2.0-beta.1: streaming I/O, separate shard files, `--password-file`,
+`ksv rekey`, faster GF(256) decoding, hybrid X25519 + ML-KEM-768 key wrap behind a flag.
+See [ROADMAP.md](ROADMAP.md).
 
 ## [0.1.0-beta.1] — 2026-12-26
 

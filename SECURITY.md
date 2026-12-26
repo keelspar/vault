@@ -22,7 +22,8 @@ message and we will arrange one.
 | Public disclosure | coordinated, after a fix ships |
 
 We credit reporters in the release notes unless you ask to stay anonymous. There is no bug
-bounty during beta; once commercial licensing opens, a paid programme is planned.
+bounty during the beta: the project is Apache-2.0 and unfunded. If that changes, it will be
+announced in the release notes rather than promised here.
 
 ## Scope
 
@@ -55,8 +56,9 @@ Out of scope:
 ## Hard rules for anyone deploying the beta
 
 1. Never use a Keelspar Vault container as the only copy of data you cannot afford to lose.
-2. Keep the password out of shell history, CI logs and process arguments — prefer
-   `--password-file`.
+2. Keep the password out of shell history, CI logs and process arguments. There is no
+   `--password-file` in 0.1 — pass it from a secret store in a wrapper script, and clear your
+   shell history afterwards.
 3. Store shards in more than one failure domain; parity protects against damage, not against
    deletion of a whole location.
 4. Verify your own recovery drills: seal, damage, restore. A backup you have never restored

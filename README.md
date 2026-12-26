@@ -181,6 +181,19 @@ call itself Keelspar. Implementations of the KSV1 format are welcome under any l
 may call themselves "KSV1-compatible". Third-party crates and their licenses are listed in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
+## Documentation
+
+Full documentation lives in [`docs/`](docs/Home.md):
+
+- **[Getting Started](docs/Getting-Started.md)** — install, verify, seal your first file
+- **[CLI Reference](docs/CLI-Reference.md)** — every command, option, exit code and error message
+- **[Choosing Geometry](docs/Choosing-Geometry.md)** — what `--k` and `--parity` actually buy you
+- **[How It Works](docs/How-It-Works.md)** — key hierarchy, erasure coding, why repair needs no password
+- **[KSV1 Format](docs/KSV1-Format.md)** — the byte layout, field by field, for independent readers
+- **[Threat Model](docs/Threat-Model.md)** — what it protects against, and what it does not
+- **[Recovery Runbook](docs/Recovery-Runbook.md)** and **[Backup Operations](docs/Backup-Operations.md)** — how to use it for real
+- **[Troubleshooting](docs/Troubleshooting.md)** and **[FAQ](docs/FAQ.md)**
+
 ## Contributing
 
 Issues and pull requests are welcome — read [CONTRIBUTING.md](CONTRIBUTING.md) first. Every

@@ -1,0 +1,100 @@
+# Versioning and Roadmap
+
+## Three version numbers, three different promises
+
+| Number | Where | Promise |
+|---|---|---|
+| **Crate version** `0.1.0-beta.1` | `Cargo.toml`, `ksv --version` | SemVer for the API and CLI |
+| **Format version** `KSV1` (byte 20 of every marker) | `src/format.rs` | containers written today stay readable |
+| **Git tag** `v0.1.0-beta.1` | repository | what exactly was built and released |
+
+The format and the crate move independently. A 0.3 CLI still opens a 0.1 container; a 0.1
+CLI refuses a hypothetical KSV2 container explicitly (unknown version byte) instead of
+producing garbage.
+
+## Current status: beta
+
+`0.1.0-beta.1` is a **pre-release**, which has two practical consequences:
+
+- `cargo install keelspar` skips it by design. Use
+  `cargo install keelspar --version 0.1.0-beta.1`.
+- GitHub marks the release as *Pre-release*; it will not be offered as "latest".
+
+Beta means: the CLI surface may still change, the format will not. Not audited. Keep another
+copy of anything irreplaceable, in another format.
+
+## SemVer policy
+
+- **Patch** (`0.1.1`) — bug fixes, no API change.
+- **Minor** (`0.2.0`) — new features; pre-1.0, breaking CLI changes are allowed here. The
+  format does not break: a container's compatibility is guaranteed by its own version byte.
+- **Major** (`1.0.0`) — the point at which breaking changes require a major bump and the
+  format freeze becomes a permanent contract.
+
+Deprecations: a flag or function is announced deprecated in `CHANGELOG.md` at least one minor
+release before removal.
+
+## Changelog discipline
+
+Every user-visible change gets an entry in `CHANGELOG.md` under `Added`, `Changed`,
+`Deprecated`, `Removed`, `Fixed` or `Security`. Entries describe behaviour, not commits. The
+`[Unreleased]` section is the working area; the release process moves it under a version
+heading with a date.
+
+## Release process
+
+1. Update `version` in `Cargo.toml`, `CHANGELOG.md`, `CITATION.cff`; refresh
+   `RELEASE_NOTES.md`.
+2. `cargo test --release --locked` and `cargo package --list`.
+3. Commit, push to `main`, wait for green CI on all three operating systems.
+4. On GitHub: **Releases → Draft a new release → tag `vX.Y.Z` → Publish**. For a beta, tick
+   **Set as a pre-release**.
+5. The `Release` workflow builds five targets, packages them with `LICENSE`, `NOTICE` and
+   `THIRD-PARTY-NOTICES.md`, writes `SHA256SUMS`, and attaches everything to that release.
+6. Publish the crate: `cargo publish`.
+7. Verify from a clean machine: download the archive, check the hash, run `ksv --version`, and
+   do the one-minute drill.
+
+## Roadmap
+
+Ordered by what unblocks users, not by what is interesting to write.
+
+### 0.2 — practical scale
+
+- **Streaming I/O** — seal and open files larger than RAM. The current memory ceiling is the
+  most common complaint.
+- **Separate shard files** — write `vault.ksv.0 … vault.ksv.n`, so `k` of `n` can live on
+  different disks, machines or providers.
+- **`--password-file` / stdin password** — stop leaking passwords into shell history.
+- **`ksv rekey`** — change the password by re-wrapping the DEK.
+- **Faster decoding** — the GF(256) inner loop; target 300+ MB/s.
+- **`docs/` + JSON test vectors** — a machine-readable conformance suite for independent
+  implementations.
+
+### 0.3 — ecosystems
+
+- **`pip install keelspar`** — Python wrapper over the library, wheels per platform.
+- **`npm i @keelspar/ksv`** — native N-API addon for Node backends, CLIs and Electron.
+- **`@keelspar/ksv-wasm`** — wasm-bindgen build for browsers, Deno and edge workers; note
+  that a browser build cannot rely on `OsRng` the same way.
+- **Benchmarks in CI** — criterion baselines so performance regressions are visible.
+
+### 1.0 — the promise becomes permanent
+
+- **External audit** of the format and the implementation.
+- **Post-quantum key wrapping** — hybrid X25519 + ML-KEM-768 around the DEK; 44 reserved bytes
+  in every marker already exist for this.
+- **Fuzzing** of the marker parser and the scanning rule (`cargo-fuzz`), run continuously.
+- **Format 1.0 freeze** with a written compatibility guarantee and a governance document.
+
+## Explicitly not planned
+
+- A GUI application. The CLI plus the library is the product; GUIs belong to other projects.
+- "Stronger than AES" marketing. The claim is survivability.
+- A cloud service. No network code in the binary, by design.
+- Compression. Compress before sealing.
+
+## How to influence the order
+
+Open an issue describing your case: how large the files are, where they live, what damage you
+are actually seeing. Real constraints reorder this list faster than votes do.
