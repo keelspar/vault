@@ -1,0 +1,14 @@
+# Normalise line endings: the repository stores LF, whatever the OS.
+# Without this, Git for Windows converts files to CRLF on checkout and every
+# diff looks modified to someone on Linux or macOS.
+* text=auto eol=lf
+
+# Binary assets — never touch them.
+*.png binary
+*.jpg binary
+*.zip binary
+*.gz binary
+
+# GitHub Actions workflows must keep LF.
+*.yml text eol=lf
+*.yaml text eol=lf

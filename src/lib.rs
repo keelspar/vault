@@ -1,0 +1,14 @@
+//! Keelspar Vault — self-healing encrypted container (KSV1).
+//!
+//! Ciphertext is encrypted once (XChaCha20-Poly1305, per-object DEK wrapped
+//! under a password-derived KEK) and then erasure-coded with systematic
+//! Reed–Solomon. Every shard carries a self-describing marker, so the file can
+//! be rebuilt from any `k` of `n` surviving pieces — even if the rest was
+//! truncated, bit-rotted or overwritten.
+
+pub mod format;
+pub mod gf;
+pub mod rs;
+pub mod vault;
+
+pub use vault::{inspect, open, repair, seal, shred, Kdf, Report, SealOptions};

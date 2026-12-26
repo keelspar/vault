@@ -1,0 +1,21 @@
+# build artefacts
+/target/
+/dist/
+*.tar.gz
+*.zip
+*.sha256
+
+# secrets and local config
+.env
+.env.*
+*.pem
+*.key
+secrets/
+*.ksv
+*.db
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

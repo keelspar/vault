@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" aria-label="How a Keelspar Vault container is built">
+  <defs>
+    <marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10z" fill="#4A7FB5"/>
+    </marker>
+    <style>
+      .bg{fill:#0D1219}
+      .box{fill:#111C2A;stroke:#25384B;stroke-width:1.5}
+      .boxk{fill:#101C2B;stroke:#4A90D9;stroke-width:1.5}
+      .t{font-family:Liberation Sans,Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;fill:#E8EEF6}
+      .s{font-family:DejaVu Sans Mono,monospace;font-size:11.5px;fill:#7D8DA3}
+      .cap{font-family:Liberation Sans,Arial,sans-serif;font-size:11px;fill:#5C6E85;letter-spacing:1.6px}
+      .edge{stroke:#4A7FB5;stroke-width:1.5;fill:none;marker-end:url(#arg)}
+      .elbl{font-family:DejaVu Sans Mono,monospace;font-size:11px;fill:#9FB0C4}
+    </style>
+  </defs>
+
+  <rect class="bg" width="960" height="560"/>
+  <text x="48" y="46" class="cap">HOW A CONTAINER IS BUILT</text>
+  <text x="48" y="72" class="s" fill="#5C6E85">key hierarchy — left · data path — right</text>
+
+  <!-- LEFT: key hierarchy -->
+  <rect class="box" x="48" y="110" width="300" height="64" rx="10"/>
+  <text x="68" y="138" class="t">password</text>
+  <text x="68" y="158" class="s">user secret, never stored</text>
+
+  <path class="edge" d="M198 176 V214"/>
+  <text x="212" y="200" class="elbl">Argon2id · salt 16B · 19 MiB, t=2</text>
+
+  <rect class="boxk" x="48" y="216" width="300" height="64" rx="10"/>
+  <text x="68" y="244" class="t">KEK</text>
+  <text x="68" y="264" class="s">key-encryption key, 32 B</text>
+
+  <path class="edge" d="M198 282 V320"/>
+  <text x="212" y="306" class="elbl">wraps (XChaCha20-Poly1305)</text>
+
+  <rect class="boxk" x="48" y="322" width="300" height="64" rx="10"/>
+  <text x="68" y="350" class="t">DEK</text>
+  <text x="68" y="370" class="s">random 32 B, one per container</text>
+
+  <rect class="box" x="48" y="418" width="300" height="94" rx="10" stroke="#1F2B3A"/>
+  <text x="68" y="446" class="t" fill="#9FB0C4">Why two keys</text>
+  <text x="68" y="470" class="s">change the password — re-wrap 32 B,</text>
+  <text x="68" y="490" class="s">not re-encrypt a single byte of data</text>
+
+  <!-- RIGHT: data path -->
+  <rect class="box" x="520" y="110" width="392" height="64" rx="10"/>
+  <text x="540" y="138" class="t">plaintext</text>
+  <text x="540" y="158" class="s">your file, any size</text>
+
+  <path class="edge" d="M716 176 V214"/>
+  <text x="730" y="200" class="elbl">XChaCha20-Poly1305 · AAD = k‖n‖len</text>
+
+  <rect class="box" x="520" y="216" width="392" height="64" rx="10"/>
+  <text x="540" y="244" class="t">ciphertext</text>
+  <text x="540" y="264" class="s">AEAD tag binds container geometry</text>
+
+  <path class="edge" d="M716 282 V320"/>
+  <text x="730" y="306" class="elbl">Reed–Solomon · GF(256) · 8 data + 3 parity</text>
+
+  <rect class="box" x="520" y="322" width="392" height="64" rx="10"/>
+  <text x="540" y="350" class="t">11 shards</text>
+  <text x="540" y="370" class="s">any 8 rebuild the other 3</text>
+
+  <path class="edge" d="M716 388 V424"/>
+  <text x="730" y="412" class="elbl">marker 128B + CRC32 per shard</text>
+
+  <rect class="box" x="520" y="426" width="392" height="86" rx="10"/>
+  <text x="540" y="454" class="t">self-describing container</text>
+  <text x="540" y="476" class="s">each shard knows k, n, index, length, KDF</text>
+  <text x="540" y="496" class="s">finder pattern survives truncation and shifting</text>
+
+  <!-- DEK -> ciphertext link -->
+  <path class="edge" d="M350 354 H470 V248 H516"/>
+  <text x="366" y="342" class="elbl">encrypts</text>
+</svg>

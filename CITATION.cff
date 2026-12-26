@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use Keelspar Vault in research or in a product, cite it as below."
+title: "Keelspar Vault: self-healing encrypted container (KSV1)"
+abstract: >-
+  A container that seals data with XChaCha20-Poly1305 under a password-derived key
+  hierarchy and erasure-codes the ciphertext with systematic Reed-Solomon over
+  GF(256), so any k of n shards restore the file byte for byte and missing shards
+  can be rebuilt without the key.
+type: software
+authors:
+  - name: "Keelspar"
+    website: "https://keelspar.io"
+repository-code: "https://github.com/keelspar/vault"
+url: "https://github.com/keelspar/vault"
+license: Apache-2.0
+version: "0.1.0-beta.1"
+date-released: "2026-12-26"
+keywords:
+  - encryption
+  - erasure coding
+  - reed-solomon
+  - self-healing
+  - backup
+  - cryptography
+  - rust
