@@ -2,9 +2,10 @@
 name = "keelspar"
 version = "0.1.0-beta.1"
 edition = "2021"
+rust-version = "1.73"
 license = "Apache-2.0"
 repository = "https://github.com/keelspar/vault"
-homepage = "https://keelspar.io"
+homepage = "https://github.com/keelspar/vault"
 documentation = "https://github.com/keelspar/vault#readme"
 keywords = ["encryption", "erasure-coding", "reed-solomon", "backup", "self-healing"]
 categories = ["cryptography", "filesystem", "command-line-utilities"]

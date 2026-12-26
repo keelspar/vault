@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Keelspar
+
 //! Keelspar Vault — self-healing encrypted container (KSV1).
 //!
 //! Ciphertext is encrypted once (XChaCha20-Poly1305, per-object DEK wrapped

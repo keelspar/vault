@@ -31,6 +31,10 @@ this release will open with every later 0.x and 1.x build.
 - Container geometry bound into the AEAD associated data — editing a marker breaks
   decryption instead of yielding garbage.
 - `ksv shred` — deterministic demo tool that physically zeroes chosen shards.
+- `ksv --version` / `-V` — prints the crate version, the same string CI and the bug
+  report template ask for.
+- Unknown options are rejected instead of ignored: a typo like `--pariy 3` used to fall
+  back silently to the default geometry and produce a weaker container than intended.
 
 ### Security
 

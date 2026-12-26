@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Keelspar
+
 //! KSV1 on-disk format: container fingerprint + self-describing shard markers.
 //!
 //! The marker is the "finder pattern" of the format: every shard carries a

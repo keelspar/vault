@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Keelspar
+
 //! GF(256) arithmetic over the AES/Rijndael polynomial 0x11d.
 use std::sync::OnceLock;
 

@@ -1,0 +1,33 @@
+version: 2
+
+updates:
+  # Rust dependencies — a crypto project lives or dies by its supply chain.
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    labels:
+      - dependencies
+      - rust
+    # Security-relevant crates get grouped so one PR is easy to review.
+    groups:
+      crypto:
+        patterns:
+          - chacha20poly1305
+          - argon2
+          - zeroize
+          - rand
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "ci"
+    labels:
+      - dependencies
+      - ci

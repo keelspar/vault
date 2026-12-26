@@ -12,6 +12,7 @@ of the file — a wiped block, a truncated upload, a dying drive — does not lo
 <br />
 
 [![Release](https://img.shields.io/github/v/release/keelspar/vault?include_prereleases&style=for-the-badge&color=4A90D9&labelColor=0D1219)](https://github.com/keelspar/vault/releases)
+[![CI](https://github.com/keelspar/vault/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/keelspar/vault/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-0D1219?style=for-the-badge&labelColor=0D1219)](LICENSE)
 [![Status](https://img.shields.io/badge/status-beta-0D1219?style=for-the-badge&labelColor=0D1219)](ROADMAP.md)
 [![Format](https://img.shields.io/badge/format-KSV1-0D1219?style=for-the-badge&labelColor=0D1219)](#the-format)
@@ -67,13 +68,13 @@ Real transcript, 2 MB file, 8 data + 3 parity shards:
 
 ```console
 $ ksv seal secret.db -o vault.ksv -p "pass" --k 8 --parity 3
-  container      2751614 bytes  (1.38x overhead)
+  container      2885198 bytes  (1.38x overhead)
   shards         8 data + 3 parity = 11 total
 
-$ ksv shred vault.ksv -o damaged.ksv --count 3      # physically zero 3 shards
+$ ksv shred vault.ksv -o damaged.ksv --count 3 --seed 7   # physically zero 3 shards
 $ ksv inspect damaged.ksv
   present        8/11
-  missing        [3, 4, 10]
+  missing        [5, 9, 10]
   damage         27.3%
   status         openable — enough shards survive
 
@@ -113,10 +114,19 @@ brute-forced on a stolen laptop.
 
 ## Install
 
-**From crates.io** (once the 0.1.0 line is published):
+**From crates.io.** The beta is a pre-release, and `cargo install` skips pre-releases by
+design — name the version explicitly:
 
 ```bash
-cargo install keelspar
+cargo install keelspar --version 0.1.0-beta.1
+```
+
+Once the stable `0.1.0` is out, plain `cargo install keelspar` works.
+
+**From git** — always the latest commit, no waiting for a release:
+
+```bash
+cargo install --git https://github.com/keelspar/vault
 ```
 
 **From source** — this repository *is* the source:
@@ -137,10 +147,12 @@ sha256sum -c SHA256SUMS --ignore-missing
 ```
 
 ```
-ksv seal    <in>  -o <out.ksv> -p <password> [--k 8] [--parity 3]
-ksv open    <in.ksv> -o <out>  -p <password>
+ksv seal    <in>     -o <out.ksv> -p <password> [--k 8] [--parity 3] [--fast-kdf]
+ksv open    <in.ksv> -o <out>     -p <password>
 ksv inspect <in.ksv>
-ksv repair  <in.ksv> -o <healed.ksv>
+ksv repair  <in.ksv> -o <healed.ksv>          # no password — ciphertext only
+ksv shred   <in.ksv> -o <damaged.ksv> --count 3 [--seed 7]
+ksv --version
 ```
 
 ## Beta
@@ -178,7 +190,7 @@ commit needs a `Signed-off-by` line (DCO); you keep your copyright.
 
 Please do not open a public issue for a vulnerability.
 Use [private reporting](https://github.com/keelspar/vault/security/advisories/new) or write
-to **security@keelspar.com** — details in [SECURITY.md](SECURITY.md).
+to **mailkeelspar@gmail.com** — details in [SECURITY.md](SECURITY.md).
 
 <div align="center">
 <br />

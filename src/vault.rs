@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Keelspar
+
 //! Seal / open / inspect / repair for KSV1 containers.
 use crate::format::{Found, Marker, FP, MARKER_LEN, SYNC};
 use crate::rs;

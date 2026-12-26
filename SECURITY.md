@@ -4,8 +4,8 @@
 
 Please do **not** open a public issue, pull request or discussion for a security problem.
 
-- Preferred: [private security advisory](https://github.com/keelspar/ksv/security/advisories/new)
-- Email: **security@keelspar.com**
+- Preferred: [private security advisory](https://github.com/keelspar/vault/security/advisories/new)
+- Email: **mailkeelspar@gmail.com**
 - Optional: PGP key fingerprint on request.
 
 Include the version (`ksv --version`), platform, a minimal reproduction, and the impact you

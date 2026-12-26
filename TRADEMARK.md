@@ -51,4 +51,4 @@ of KSV1 independently, in any language, under any license, and call it
 
 ## Reporting misuse
 
-Write to **legal@keelspar.com**. We prefer a short conversation over a takedown.
+Write to **mailkeelspar@gmail.com**. We prefer a short conversation over a takedown.

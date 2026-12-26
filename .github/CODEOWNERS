@@ -1,0 +1,16 @@
+# Reviewers are requested automatically for the paths below.
+# Add a team instead of a single account once the project has more than one
+# maintainer, e.g.  *  @keelspar/vault-maintainers
+
+*                       @lvxyt
+
+# Anything touching the byte layout or the crypto needs the closest review.
+/src/vault.rs           @lvxyt
+/src/format.rs          @lvxyt
+/src/rs.rs              @lvxyt
+/Cargo.toml             @lvxyt
+/Cargo.lock             @lvxyt
+/.github/workflows/     @lvxyt
+/LICENSE                @lvxyt
+/NOTICE                 @lvxyt
+/TRADEMARK.md           @lvxyt

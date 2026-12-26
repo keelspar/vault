@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Keelspar
+
 use ksv::format::{Marker, MARKER_LEN};
 use ksv::{inspect, open, repair, seal, shred, Kdf, SealOptions};
 
@@ -168,4 +171,41 @@ fn markers_describe_geometry_from_any_single_shard() {
     assert_eq!(r.n, 7);
     assert_eq!(r.plaintext_len, 12_345);
     assert_eq!(r.present, vec![6]);
+}
+
+/// The CLI has to report the version the docs and the issue template ask for:
+/// `ksv --version`. Regression test — this flag used to be missing entirely.
+#[test]
+fn cli_reports_version_and_help() {
+    let version = std::process::Command::new(env!("CARGO_BIN_EXE_ksv"))
+        .arg("--version")
+        .output()
+        .expect("spawn ksv");
+    assert!(version.status.success());
+    let text = String::from_utf8_lossy(&version.stdout);
+    assert!(text.starts_with("ksv "), "unexpected output: {text:?}");
+    assert!(
+        text.trim().ends_with(env!("CARGO_PKG_VERSION")),
+        "version mismatch: {text:?}"
+    );
+
+    let help = std::process::Command::new(env!("CARGO_BIN_EXE_ksv"))
+        .arg("--help")
+        .output()
+        .expect("spawn ksv");
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("USAGE:"));
+}
+
+/// A typo in an option name must be an error, not a silent fallback to a weaker
+/// geometry: `--pariy 3` would otherwise produce 2 parity shards.
+#[test]
+fn cli_rejects_unknown_option() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ksv"))
+        .args(["seal", "in.bin", "-o", "out.ksv", "-p", "pw", "--pariy", "3"])
+        .output()
+        .expect("spawn ksv");
+    assert!(!out.status.success(), "typo was accepted");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("unknown option --pariy"), "stderr: {err:?}");
 }

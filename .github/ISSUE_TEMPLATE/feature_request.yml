@@ -1,0 +1,49 @@
+name: Feature request
+description: Suggest an idea, a platform or a format change
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please read [ROADMAP.md](https://github.com/keelspar/vault/blob/main/ROADMAP.md) first —
+        many things are already planned, and the KSV1 byte layout is frozen during the beta.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you actually trying to do? Describe the situation, not the solution.
+      placeholder: I back up 40 GB nightly to S3 and one upload in fifty is truncated…
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - CLI behaviour
+        - Rust library / API
+        - Container format (KSV1)
+        - Performance
+        - Packaging (crates.io, PyPI, npm)
+        - Documentation
+        - Platform support
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked ROADMAP.md and existing issues
+          required: true

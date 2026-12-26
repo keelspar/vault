@@ -1,0 +1,10 @@
+# Toolchain for contributors and CI.
+#
+# "stable" keeps CI rolling. The crate itself declares rust-version = "1.73" in
+# Cargo.toml, which is the real floor for building from source.
+#
+# rustfmt and clippy are deliberately left out here: the lint job installs them
+# explicitly, and asking for extra components in this file makes every other job
+# fail on a machine that has the toolchain but not those components.
+[toolchain]
+channel = "stable"

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Keelspar
+
 //! Systematic Reed–Solomon over GF(256) with erasure decoding.
 //!
 //! Encoding is systematic: the first `k` shards are the plain data, the next

@@ -1,10 +1,11 @@
 name: Release
 
-# Builds binaries for every supported platform, computes checksums and creates a
-# GitHub release for the pushed tag. Uses the built-in GITHUB_TOKEN — no PAT needed.
+# Builds binaries for every supported platform and attaches them to the GitHub
+# release for the pushed tag. If the release was already created in the web UI,
+# the binaries are uploaded into it; otherwise the release is created here.
 #
-#   git tag -s v0.1.0-beta.1 -m "ksv 0.1.0-beta.1"
-#   git push origin v0.1.0-beta.1
+# Usage: Releases → Draft a new release → tag v0.1.0-beta.1 → Publish.
+# Uses the built-in GITHUB_TOKEN — no secrets to configure.
 
 on:
   push:
@@ -12,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to release, e.g. v0.1.0-beta.1"
+        description: "Existing tag to build, e.g. v0.1.0-beta.1"
         required: true
 
 permissions:
@@ -22,56 +23,74 @@ jobs:
   build:
     name: ksv ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    env:
+      # On a tag push this is the tag; on a manual run it is the tag you typed in.
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
-            archive: tar.gz
+            tool: cargo
           - target: aarch64-unknown-linux-musl
-            os: ubuntu-24.04-arm
-            archive: tar.gz
+            os: ubuntu-latest
+            tool: cross
           - target: aarch64-apple-darwin
-            os: macos-14
-            archive: tar.gz
+            os: macos-latest
+            tool: cargo
           - target: x86_64-apple-darwin
-            os: macos-13
-            archive: tar.gz
+            os: macos-latest
+            tool: cargo
           - target: x86_64-pc-windows-msvc
             os: windows-latest
-            archive: zip
+            tool: cargo
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
-      - name: Test
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test (host)
         run: cargo test --release --locked
 
+      - name: Install cross
+        if: matrix.tool == 'cross'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+
       - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.tool }}" = "cross" ]; then
+            cross build --release --locked --target ${{ matrix.target }}
+          else
+            cargo build --release --locked --target ${{ matrix.target }}
+          fi
 
       - name: Package
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME:-${{ inputs.tag }}}"
-          VERSION="${VERSION#v}"
+          VERSION="${TAG#v}"
           NAME="ksv-${VERSION}-${{ matrix.target }}"
+          BIN=ksv
+          case "${{ matrix.target }}" in *windows*) BIN=ksv.exe ;; esac
           mkdir -p "dist/$NAME"
-          BIN="ksv"
-          if [ "${{ matrix.archive }}" = "zip" ]; then BIN="ksv.exe"; fi
           cp "target/${{ matrix.target }}/release/$BIN" "dist/$NAME/"
           cp LICENSE NOTICE THIRD-PARTY-NOTICES.md "dist/$NAME/"
           cd dist
-          if [ "${{ matrix.archive }}" = "zip" ]; then
-            7z a "${NAME}.zip" "$NAME" > /dev/null
-          else
-            tar -czf "${NAME}.tar.gz" "$NAME"
-          fi
+          case "${{ matrix.target }}" in
+            *windows*) 7z a "${NAME}.zip" "$NAME" > /dev/null ;;
+            *)         tar -czf "${NAME}.tar.gz" "$NAME" ;;
+          esac
           rm -rf "$NAME"
 
       - uses: actions/upload-artifact@v4
@@ -83,8 +102,12 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
       - uses: actions/download-artifact@v4
         with:
@@ -92,22 +115,30 @@ jobs:
           merge-multiple: true
 
       - name: Checksums
+        shell: bash
         run: |
           set -euo pipefail
           cd dist
           sha256sum *.tar.gz *.zip > SHA256SUMS
           cat SHA256SUMS
 
-      - name: Create release
+      - name: Attach to release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME:-${{ inputs.tag }}}"
-          PRE=""
-          case "$TAG" in *-*) PRE="--prerelease" ;; esac
-          gh release create "$TAG" dist/* \
-            --repo "${{ github.repository }}" \
-            --title "ksv ${TAG#v}" \
-            --notes-file RELEASE_NOTES.md \
-            $PRE
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            echo "Release $TAG exists — uploading binaries into it."
+            gh release upload "$TAG" dist/* --clobber --repo "$REPO"
+          else
+            echo "Creating release $TAG."
+            PRE=""
+            case "$TAG" in *-*) PRE="--prerelease" ;; esac
+            gh release create "$TAG" dist/* \
+              --repo "$REPO" \
+              --title "ksv ${TAG#v}" \
+              --notes-file RELEASE_NOTES.md \
+              $PRE
+          fi

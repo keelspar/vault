@@ -1,0 +1,68 @@
+name: Bug report
+description: Something does not work as documented
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Not for security problems.** Vulnerabilities go to
+        [private reporting](https://github.com/keelspar/vault/security/advisories/new)
+        or mailkeelspar@gmail.com — see SECURITY.md.
+
+        **Never paste a real password or a real container.** Reproduce with
+        `head -c 100000 /dev/urandom > test.bin` instead of your own data.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Command you ran and the output, in a code block.
+      placeholder: |
+        $ ksv open vault.ksv -o out.bin -p test
+        error: not enough shards: 7 of 8 needed — data is lost
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `ksv --version`
+      placeholder: ksv 0.1.0-beta.1
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Platform
+      options:
+        - Linux x86_64
+        - Linux aarch64
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows x86_64
+        - Built from source
+        - Other (describe below)
+    validations:
+      required: true
+  - type: input
+    id: geometry
+    attributes:
+      label: Container geometry
+      description: Output of `ksv inspect <file>`, if the problem involves a container
+      placeholder: "k=8, parity=3, shard=250014 bytes, plaintext=2000000 bytes"
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues
+          required: true
+        - label: This is not a security vulnerability
+          required: true
+        - label: The container was created with `ksv`, not imported from another tool
+          required: false

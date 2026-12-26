@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Keelspar
+
 use std::fs;
 use std::process::ExitCode;
 
@@ -12,6 +15,8 @@ USAGE:
   ksv inspect <in.ksv>
   ksv repair <in.ksv> -o <out.ksv>
   ksv shred <in.ksv> -o <damaged.ksv> --count 2 [--seed 7]
+  ksv --version
+  ksv --help
 
 OPTIONS:
   -o, --out <path>   output file
@@ -35,6 +40,37 @@ fn arg_val(args: &[String], short: &str, long: &str) -> Option<String> {
 
 fn flag(args: &[String], name: &str) -> bool {
     args.iter().any(|a| a == name)
+}
+
+/// Reject options nobody handles. A typo such as `--pariy 3` must not silently
+/// fall back to the default geometry — in a tool that promises survivability a
+/// silently weaker container is worse than an error.
+fn check_opts(cmd: &str, rest: &[String], known: &[&str]) -> Result<(), String> {
+    for a in rest {
+        if a.len() > 1 && a.starts_with('-') && !known.contains(&a.as_str()) {
+            return Err(format!("{cmd}: unknown option {a}\n\n{USAGE}"));
+        }
+    }
+    Ok(())
+}
+
+/// First argument that is not an option and not the value of one.
+fn positional(rest: &[String], value_flags: &[&str]) -> Option<String> {
+    let mut skip = false;
+    for a in rest {
+        if skip {
+            skip = false;
+            continue;
+        }
+        if a.len() > 1 && a.starts_with('-') {
+            if value_flags.contains(&a.as_str()) {
+                skip = true;
+            }
+            continue;
+        }
+        return Some(a.clone());
+    }
+    None
 }
 
 fn main() -> ExitCode {
@@ -62,8 +98,16 @@ fn run() -> Result<(), String> {
             Ok(())
         }
 
+        "-V" | "--version" | "version" => {
+            println!("ksv {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+
         "seal" => {
-            let input = rest.first().ok_or("seal: missing input path")?;
+            check_opts("seal", rest, &["-o", "--out", "-p", "--password", "--k", "--parity", "--fast-kdf"])?;
+            let input = positional(rest, &["-o", "--out", "-p", "--password", "--k", "--parity"])
+                .ok_or("seal: missing input path")?;
+            let input = &input;
             let out = arg_val(rest, "-o", "--out").ok_or("seal: missing -o")?;
             let pw = arg_val(rest, "-p", "--password").ok_or("seal: missing -p")?;
             let k: usize = arg_val(rest, "--k", "--k").unwrap_or_else(|| "8".into()).parse().map_err(|_| "bad --k")?;
@@ -86,7 +130,10 @@ fn run() -> Result<(), String> {
         }
 
         "open" => {
-            let input = rest.first().ok_or("open: missing input path")?;
+            check_opts("open", rest, &["-o", "--out", "-p", "--password"])?;
+            let input = positional(rest, &["-o", "--out", "-p", "--password"])
+                .ok_or("open: missing input path")?;
+            let input = &input;
             let out = arg_val(rest, "-o", "--out").ok_or("open: missing -o")?;
             let pw = arg_val(rest, "-p", "--password").ok_or("open: missing -p")?;
             let buf = fs::read(input).map_err(|e| format!("read {input}: {e}"))?;
@@ -101,7 +148,9 @@ fn run() -> Result<(), String> {
         }
 
         "inspect" => {
-            let input = rest.first().ok_or("inspect: missing input path")?;
+            check_opts("inspect", rest, &[])?;
+            let input = positional(rest, &[]).ok_or("inspect: missing input path")?;
+            let input = &input;
             let buf = fs::read(input).map_err(|e| format!("read {input}: {e}"))?;
             let r = inspect(&buf).map_err(|e| e.to_string())?;
             println!("container   {input}");
@@ -120,7 +169,9 @@ fn run() -> Result<(), String> {
         }
 
         "repair" => {
-            let input = rest.first().ok_or("repair: missing input path")?;
+            check_opts("repair", rest, &["-o", "--out"])?;
+            let input = positional(rest, &["-o", "--out"]).ok_or("repair: missing input path")?;
+            let input = &input;
             let out = arg_val(rest, "-o", "--out").ok_or("repair: missing -o")?;
             let buf = fs::read(input).map_err(|e| format!("read {input}: {e}"))?;
             let before = inspect(&buf).map_err(|e| e.to_string())?;
@@ -135,7 +186,10 @@ fn run() -> Result<(), String> {
         }
 
         "shred" => {
-            let input = rest.first().ok_or("shred: missing input path")?;
+            check_opts("shred", rest, &["-o", "--out", "--count", "--seed"])?;
+            let input = positional(rest, &["-o", "--out", "--count", "--seed"])
+                .ok_or("shred: missing input path")?;
+            let input = &input;
             let out = arg_val(rest, "-o", "--out").ok_or("shred: missing -o")?;
             let count: usize = arg_val(rest, "--count", "--count").unwrap_or_else(|| "2".into()).parse().map_err(|_| "bad --count")?;
             let seed: u64 = arg_val(rest, "--seed", "--seed").unwrap_or_else(|| "1".into()).parse().map_err(|_| "bad --seed")?;
