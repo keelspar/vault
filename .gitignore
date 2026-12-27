@@ -9,9 +9,11 @@
 .env
 .env.*
 *.pem
+!signing-key.pub.pem
 *.key
 secrets/
 *.ksv
+!tests/vectors/*.ksv
 *.db
 
 # editor / OS
@@ -19,3 +21,12 @@ secrets/
 .idea/
 .vscode/
 *.swp
+
+# The release signing key must never be committed. The public half lives in
+# signing-key.pub.pem and is meant to be tracked.
+ksv-signing-key.pem
+*.old.exe
+
+# fuzz build products
+/fuzz/target/
+/fuzz/artifacts/

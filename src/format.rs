@@ -77,9 +77,21 @@ impl Marker {
         salt.copy_from_slice(&b[OFF_SALT..OFF_SALT + 16]);
         let mut key_id = [0u8; 8];
         key_id.copy_from_slice(&b[72..80]);
+
+        // The marker is untrusted input protected by nothing but a CRC, so its
+        // geometry cannot be taken on faith. A marker claiming a shape the codec
+        // cannot represent is not a usable marker: the shard it sits on counts as
+        // damaged, and the rest of the file still opens. Refusing the shard is
+        // better than letting one corrupted field make a whole container
+        // unreadable — and it keeps `n` from reaching the Reed-Solomon code.
+        let k = u16::from_le_bytes(b[OFF_K..OFF_K + 2].try_into().ok()?);
+        let n = u16::from_le_bytes(b[OFF_N..OFF_N + 2].try_into().ok()?);
+        if k < 1 || n < 1 || k > n || n as usize > crate::rs::MAX_SHARDS {
+            return None;
+        }
         Some(Marker {
-            k: u16::from_le_bytes(b[OFF_K..OFF_K + 2].try_into().ok()?),
-            n: u16::from_le_bytes(b[OFF_N..OFF_N + 2].try_into().ok()?),
+            k,
+            n,
             index: u16::from_le_bytes(b[OFF_INDEX..OFF_INDEX + 2].try_into().ok()?),
             shard_len: u32::from_le_bytes(b[OFF_SHARD_LEN..OFF_SHARD_LEN + 4].try_into().ok()?),
             plaintext_len: u64::from_le_bytes(b[OFF_PT_LEN..OFF_PT_LEN + 8].try_into().ok()?),

@@ -15,8 +15,8 @@ fn tables() -> &'static Tables {
         let mut exp = [0u8; 512];
         let mut log = [0u8; 256];
         let mut x: u16 = 1;
-        for i in 0..255 {
-            exp[i] = x as u8;
+        for (i, e) in exp.iter_mut().enumerate().take(255) {
+            *e = x as u8;
             log[x as usize] = i as u8;
             x <<= 1;
             if x & 0x100 != 0 {
@@ -85,17 +85,15 @@ pub fn mat_inv(m: &[Vec<u8>]) -> Option<Vec<Vec<u8>>> {
 }
 
 pub fn mat_mul(a: &[Vec<u8>], b: &[Vec<u8>]) -> Vec<Vec<u8>> {
-    let n = a.len();
-    let k = b.len();
     let m = b[0].len();
-    let mut out = vec![vec![0u8; m]; n];
-    for i in 0..n {
-        for j in 0..m {
+    let mut out = vec![vec![0u8; m]; a.len()];
+    for (a_row, row) in a.iter().zip(out.iter_mut()) {
+        for (j, cell) in row.iter_mut().enumerate() {
             let mut acc = 0u8;
-            for t in 0..k {
-                acc ^= mul(a[i][t], b[t][j]);
+            for (coef, bt) in a_row.iter().zip(b.iter()) {
+                acc ^= mul(*coef, bt[j]);
             }
-            out[i][j] = acc;
+            *cell = acc;
         }
     }
     out

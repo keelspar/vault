@@ -2,13 +2,13 @@
 
 Versions follow [SemVer 2.0.0](https://semver.org) with a pre-1.0 convention: while the major
 version is `0`, a **breaking change bumps the minor** version and a fix bumps the patch.
-Pre-releases carry a suffix: `0.1.0-beta.1`, `0.1.0-beta.2`, `0.2.0-rc.1`.
+Pre-releases carry a suffix: `0.1.0-beta.2`, `0.1.0-beta.2`, `0.2.0-rc.1`.
 
 Two version axes exist and must not be confused:
 
 | Axis | Value | Changes when |
 |---|---|---|
-| Product version | `0.1.0-beta.1` | anything ships |
+| Product version | `0.1.0-beta.2` | anything ships |
 | Container format | `KSV1` | the on-disk bytes change (never during the beta line) |
 
 A future `KSV2` would be announced by the version and algorithm bytes inside every marker, so
@@ -19,14 +19,21 @@ Detailed guidance lives in [`docs/Versioning-and-Roadmap.md`](docs/Versioning-an
 
 ---
 
+## Shipped in 0.1.0-beta.2
+
+- `--password-file` and `-p -` (stdin), so passphrases can stay out of shell history.
+- `--json` for `inspect`, and exit codes that separate usage errors (2), wrong password (3)
+  and lost data (4).
+- Output files are never overwritten without `--force`.
+- `cargo audit` and a 1.85.0 MSRV build in CI.
+- `ksv self-update`, explicit and signature-checked, plus signed `SHA256SUMS` for every release.
+
 ## 0.2 — practical scale
 
 - [ ] **Streaming seal and open.** Files larger than RAM are the most common limitation
       today: the whole file is buffered, so 5 GB needs ~7 GB free.
 - [ ] **Separate shard files** (`vault.ksv.0 … vault.ksv.n`), so `k` of `n` can live on
       different disks, machines or providers.
-- [ ] **`--password-file` and `--password-stdin`**, so passphrases stop landing in shell
-      history and process arguments.
 - [ ] **`ksv rekey`** — change the password by re-wrapping the 48-byte DEK, without
       re-encrypting the payload. The format already supports it.
 - [ ] **Faster decoding.** Sealing runs at 55–88 MB/s on 20 MB containers; decoding is roughly
@@ -121,7 +128,11 @@ Two packages, two different jobs:
 
 - A graphical application. The CLI and the library are the product.
 - Any claim of being "stronger than AES". The claim is survivability of data.
-- A hosted service. The binary contains no network code, by design.
+- A hosted service. The container commands contain no network code, by design.
+- **Automatic** updates — checks that run without being asked. `ksv self-update` exists and is
+  signature-checked, but it only runs when you type it. A background updater would need a
+  timer, a state file and a wider attack surface in a tool that holds your plaintext, and it
+  buys nothing that `--check` in your own cron does not.
 
 ## How to influence the order
 

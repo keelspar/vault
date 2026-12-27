@@ -5,7 +5,13 @@ name: Release
 # the binaries are uploaded into it; otherwise the release is created here.
 #
 # Usage: Releases → Draft a new release → tag v0.1.0-beta.1 → Publish.
-# Uses the built-in GITHUB_TOKEN — no secrets to configure.
+# Secrets, both optional but strongly recommended:
+#   KSV_SIGNING_KEY — Ed25519 private key that signs SHA256SUMS. Without it the
+#                     release is published unsigned and `ksv self-update` will
+#                     refuse it. The step below verifies the signature against
+#                     signing-key.pub.pem before anything is published.
+#   VT_API_KEY      — VirusTotal API key, for a scan link per archive.
+# GITHUB_TOKEN is provided by Actions; no secret to create.
 
 on:
   push:
@@ -46,22 +52,27 @@ jobs:
             os: windows-latest
             tool: cargo
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
+      # Pinned on purpose: release artefacts are reproducible only against a known
+      # compiler, and the documented "rebuild and compare the hash" check is useless
+      # if the release moves with `stable` every week.
+      - name: Rust toolchain 1.85.0
+        run: |
+          rustup toolchain install 1.85.0 --profile minimal
+          rustup default 1.85.0
+          rustup target add ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Test (host)
         run: cargo test --release --locked
 
       - name: Install cross
         if: matrix.tool == 'cross'
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2
         with:
           tool: cross
 
@@ -86,6 +97,11 @@ jobs:
           mkdir -p "dist/$NAME"
           cp "target/${{ matrix.target }}/release/$BIN" "dist/$NAME/"
           cp LICENSE NOTICE THIRD-PARTY-NOTICES.md "dist/$NAME/"
+          # Bare binary as well as the archive: `ksv self-update` downloads this one.
+          case "${{ matrix.target }}" in
+            *windows*) cp "target/${{ matrix.target }}/release/ksv.exe" "dist/ksv-${{ matrix.target }}.exe" ;;
+            *)         cp "target/${{ matrix.target }}/release/ksv" "dist/ksv-${{ matrix.target }}" ;;
+          esac
           cd dist
           case "${{ matrix.target }}" in
             *windows*) 7z a "${NAME}.zip" "$NAME" > /dev/null ;;
@@ -93,7 +109,7 @@ jobs:
           esac
           rm -rf "$NAME"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ksv-${{ matrix.target }}
           path: dist/*
@@ -102,14 +118,18 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     env:
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
@@ -119,8 +139,64 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          sha256sum *.tar.gz *.zip > SHA256SUMS
+          {
+            sha256sum *.tar.gz *.zip
+            for f in ksv-*; do
+              case "$f" in *.tar.gz|*.zip) continue ;; esac
+              [ -f "$f" ] && sha256sum "$f"
+            done
+          } > SHA256SUMS
           cat SHA256SUMS
+
+      # Ed25519 over the exact bytes of SHA256SUMS. `ksv self-update` refuses a
+      # release whose signature does not match the key compiled into the binary.
+      - name: Sign checksums
+        if: ${{ secrets.KSV_SIGNING_KEY != '' }}
+        shell: bash
+        env:
+          KSV_SIGNING_KEY: ${{ secrets.KSV_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          KEY="$RUNNER_TEMP/ksv-signing-key.pem"
+          printf '%s\n' "$KSV_SIGNING_KEY" > "$KEY"
+          chmod 600 "$KEY"
+          openssl pkeyutl -sign -rawin -inkey "$KEY" -in dist/SHA256SUMS -out dist/SHA256SUMS.sig
+          rm -f "$KEY"
+          # Fail the release if the secret does not match the key in the repository.
+          openssl pkeyutl -verify -pubin -inkey signing-key.pub.pem -rawin \
+            -in dist/SHA256SUMS -sigfile dist/SHA256SUMS.sig
+          echo "signed SHA256SUMS ($(wc -c < dist/SHA256SUMS.sig) byte signature)" >> "$GITHUB_STEP_SUMMARY"
+
+      # Proves the files were produced by this workflow, from this commit, on this
+      # runner. Verify with: gh attestation verify <file> --repo keelspar/vault
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1
+        with:
+          subject-path: dist/*
+
+      # Optional: fills in once a VT_API_KEY secret exists. Free VirusTotal keys allow
+      # 4 requests per minute, hence the pause.
+      - name: VirusTotal
+        if: ${{ secrets.VT_API_KEY != '' }}
+        shell: bash
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          set -uo pipefail
+          cd dist
+          echo "| Archive | VirusTotal |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          for f in *.tar.gz *.zip; do
+            [ -e "$f" ] || continue
+            hash=$(sha256sum "$f" | cut -d' ' -f1)
+            echo "== $f  $hash"
+            curl -sS -H "x-apikey: ${VT_API_KEY}" \
+              -F "file=@${f}" https://www.virustotal.com/api/v3/files \
+              -o /tmp/vt.json || true
+            head -c 300 /tmp/vt.json 2>/dev/null; echo
+            echo "| \`$f\` | [report](https://www.virustotal.com/gui/file/${hash}) |" >> "$GITHUB_STEP_SUMMARY"
+            sleep 16
+          done
 
       - name: Attach to release
         shell: bash
@@ -142,3 +218,17 @@ jobs:
               --notes-file RELEASE_NOTES.md \
               $PRE
           fi
+
+      # Optional: fills in once a CRATES_TOKEN secret exists. After this, publishing
+      # a release is one command (`git push origin <tag>`) and nothing else.
+      - name: Rust toolchain 1.85.0
+        if: ${{ secrets.CRATES_TOKEN != '' }}
+        run: |
+          rustup toolchain install 1.85.0 --profile minimal
+          rustup default 1.85.0
+
+      - name: Publish to crates.io
+        if: ${{ secrets.CRATES_TOKEN != '' }}
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_TOKEN }}
+        run: cargo publish --locked

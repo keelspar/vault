@@ -147,4 +147,9 @@ You are welcome to, under any license, and to call it "KSV1-compatible" — see
 2. If you find a discrepancy between this document and the reference implementation, open an
    issue — the document is meant to be authoritative, and a mismatch is a bug in one of them.
 
+A frozen container and its plaintext are committed in
+[`tests/vectors/`](../tests/vectors/README.md). If your implementation opens `basic.ksv` to
+exactly that plaintext, you have matched the format for the happy path; the test file also lists
+which failures must be reported as failures.
+
 Next: [Threat Model](Threat-Model.md).

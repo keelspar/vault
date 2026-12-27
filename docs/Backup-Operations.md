@@ -64,9 +64,14 @@ ever holding your key. Several practical patterns:
 
 ## Password handling
 
-- There is no `--password-file` in 0.1. Do not put real passwords in shell history. Options
-  today: run the command in a fresh shell you clear afterwards, or wrap `ksv` in a script that
-  reads the password from your secret store and passes it via `-p`.
+- Use `--password-file` for anything scheduled, and `-p -` when piping from a secret manager:
+
+  ```bash
+  ksv open backup.ksv -o /tmp/restore.bin --password-file /run/secrets/ksv
+  pass show ksv | ksv seal docs.tar -o docs.ksv -p -
+  ```
+
+  Reserved for humans at a keyboard: `-p 'passphrase'`, which lands in shell history.
 - Store the password **in a password manager**, not in a text file next to the container.
 - Keep an **escrow copy** of the password for archival containers: an envelope in a safe, or
   a sealed copy with a lawyer. If you die or forget, the data is unrecoverable.

@@ -1,14 +1,14 @@
 [package]
 name = "keelspar"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 edition = "2021"
-rust-version = "1.73"
+rust-version = "1.85"
 license = "Apache-2.0"
 repository = "https://github.com/keelspar/vault"
-homepage = "https://github.com/keelspar/vault"
 documentation = "https://github.com/keelspar/vault#readme"
 keywords = ["encryption", "erasure-coding", "reed-solomon", "backup", "self-healing"]
 categories = ["cryptography", "filesystem", "command-line-utilities"]
+exclude = ["fuzz"]
 description = "Self-healing encrypted container: XChaCha20-Poly1305 + Reed-Solomon erasure coding (KSV1)"
 
 # crate = keelspar, library = ksv, binary = ksv
@@ -20,12 +20,27 @@ path = "src/lib.rs"
 name = "ksv"
 path = "src/main.rs"
 
+[features]
+default = ["self-update"]
+# `self-update` is the only feature that can reach a network, and the only place
+# in the code that spawns a process. Build with --no-default-features for a binary
+# with no update code at all.
+self-update = ["dep:ed25519-dalek", "dep:sha2", "dep:serde_json"]
+
 [dependencies]
 chacha20poly1305 = "0.10"
 argon2 = "0.5"
 rand = "0.8"
 zeroize = "1"
 crc32fast = "1"
+ed25519-dalek = { version = "2", optional = true, default-features = false, features = ["std"] }
+sha2 = { version = "0.10", optional = true }
+serde_json = { version = "1", optional = true }
+
+[dev-dependencies]
+# Pinned by minor version: proptest 1.10 and later need Rust 1.88, and the MSRV job
+# builds the test suite on 1.85.
+proptest = "~1.9"
 
 [profile.release]
 opt-level = 3

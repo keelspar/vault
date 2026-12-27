@@ -8,16 +8,19 @@
 //! enough to rebuild the whole set, so up to `parity` shards may be lost.
 use crate::gf::{mat_inv, mat_mul, mul};
 
+/// Reed–Solomon over GF(256) addresses at most this many shards.
+pub const MAX_SHARDS: usize = 254;
+
 /// n×k generator matrix whose first k rows are the identity.
 pub fn generator(k: usize, n: usize) -> Vec<Vec<u8>> {
-    assert!(k >= 1 && n >= k && n <= 254, "RS(255) limit");
+    assert!(k >= 1 && n >= k && n <= MAX_SHARDS, "RS(255) limit");
     // Vandermonde matrix: V[r][c] = x_r^c with distinct evaluation points.
     let mut v = vec![vec![0u8; k]; n];
-    for r in 0..n {
+    for (r, row) in v.iter_mut().enumerate() {
         let x = (r + 1) as u8;
         let mut acc = 1u8;
-        for c in 0..k {
-            v[r][c] = acc;
+        for cell in row.iter_mut() {
+            *cell = acc;
             acc = mul(acc, x);
         }
     }
@@ -33,15 +36,15 @@ pub fn encode(data: &[Vec<u8>], parity: usize) -> Vec<Vec<u8>> {
     let g = generator(k, n);
     let len = data[0].len();
     let mut out: Vec<Vec<u8>> = data.to_vec();
-    for r in k..n {
+    for row in g.iter().skip(k) {
         let mut chunk = vec![0u8; len];
-        for c in 0..k {
-            let coef = g[r][c];
+        for (coef, chunk_in) in row.iter().zip(data.iter()) {
+            let coef = *coef;
             if coef == 0 {
                 continue;
             }
-            for i in 0..len {
-                chunk[i] ^= mul(coef, data[c][i]);
+            for (out_b, in_b) in chunk.iter_mut().zip(chunk_in.iter()) {
+                *out_b ^= mul(coef, *in_b);
             }
         }
         out.push(chunk);
@@ -68,10 +71,10 @@ pub fn decode(present: &[Option<Vec<u8>>], k: usize) -> Option<Vec<Vec<u8>>> {
             .iter()
             .map(|&i| present[i].as_ref().unwrap()[b])
             .collect();
-        for c in 0..k {
+        for (c, row) in sub_inv.iter().enumerate() {
             let mut acc = 0u8;
-            for t in 0..k {
-                acc ^= mul(sub_inv[c][t], s[t]);
+            for (coef, surv) in row.iter().zip(s.iter()) {
+                acc ^= mul(*coef, *surv);
             }
             data[c][b] = acc;
         }

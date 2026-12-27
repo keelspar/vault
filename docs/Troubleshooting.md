@@ -91,6 +91,20 @@ Fewer than `k` shards survive. This is an information limit, not a bug: the miss
 were never stored anywhere else in the file. Find another copy of the container, or accept
 the loss. See [Recovery Runbook](Recovery-Runbook.md).
 
+### `error: <path> already exists — pass --force to overwrite`
+
+Every command that writes a file refuses to touch an existing path. Choose another name, or
+add `--force` if you really mean to replace that file. This check exists because a mistyped
+`-o` used to destroy data silently.
+
+### `error: open: password file … is empty`
+
+`--password-file` read a file whose first line is empty. Check the path and the secret.
+
+### `error: open: missing password — use -p <pass>, -p - for stdin, or --password-file <path>`
+
+No password source was given. Pick one.
+
 ### `error: no valid KSV1 shards found in the file`
 
 No marker passed validation. Either the file is not a KSV1 container, or every marker and
@@ -123,6 +137,10 @@ corruption. It cannot happen with a container produced by `seal`.
 
 **`ksv` with no arguments prints help and exits 0.** Intentional; nothing was attempted.
 
+**A script needs to tell failures apart.** Exit codes are stable: `1` I/O or corrupt
+container, `2` bad usage, `3` wrong password, `4` not enough shards. See
+[CLI Reference](CLI-Reference.md).
+
 **Sealing the same file twice gives different bytes.** Salt, DEK and nonces are random each
 time. Containers are not reproducible — compare plaintext hashes, never container hashes.
 
@@ -143,10 +161,10 @@ hardening doing its job. Reuse one container for many small files by packing the
 archive first.
 
 **`cargo install keelspar` installs nothing.**
-`0.1.0-beta.1` is a pre-release and cargo skips pre-releases by design:
+`0.1.0-beta.2` is a pre-release and cargo skips pre-releases by design:
 
 ```bash
-cargo install keelspar --version 0.1.0-beta.1
+cargo install keelspar --version 0.1.0-beta.2
 ```
 
 **A `SHA256SUMS` check fails after download.** The archive was corrupted in transit. Download

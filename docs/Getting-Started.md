@@ -10,11 +10,11 @@ system:
 
 | Platform | Archive |
 |---|---|
-| Windows 10/11, x86_64 | `ksv-0.1.0-beta.1-x86_64-pc-windows-msvc.zip` |
-| macOS, Apple Silicon | `ksv-0.1.0-beta.1-aarch64-apple-darwin.tar.gz` |
-| macOS, Intel | `ksv-0.1.0-beta.1-x86_64-apple-darwin.tar.gz` |
-| Linux, x86_64 (static, any distro) | `ksv-0.1.0-beta.1-x86_64-unknown-linux-musl.tar.gz` |
-| Linux, aarch64 (static) | `ksv-0.1.0-beta.1-aarch64-unknown-linux-musl.tar.gz` |
+| Windows 10/11, x86_64 | `ksv-0.1.0-beta.2-x86_64-pc-windows-msvc.zip` |
+| macOS, Apple Silicon | `ksv-0.1.0-beta.2-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `ksv-0.1.0-beta.2-x86_64-apple-darwin.tar.gz` |
+| Linux, x86_64 (static, any distro) | `ksv-0.1.0-beta.2-x86_64-unknown-linux-musl.tar.gz` |
+| Linux, aarch64 (static) | `ksv-0.1.0-beta.2-aarch64-unknown-linux-musl.tar.gz` |
 
 Download `SHA256SUMS` too. Each archive contains the `ksv` binary, `LICENSE`, `NOTICE` and
 `THIRD-PARTY-NOTICES.md`.
@@ -24,7 +24,7 @@ Download `SHA256SUMS` too. Each archive contains the `ksv` binary, `LICENSE`, `N
 **Windows (PowerShell):**
 
 ```powershell
-Get-FileHash .\ksv-0.1.0-beta.1-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+Get-FileHash .\ksv-0.1.0-beta.2-x86_64-pc-windows-msvc.zip -Algorithm SHA256
 ```
 
 Compare the `Hash` value with the matching line in `SHA256SUMS`. They must be identical.
@@ -43,6 +43,25 @@ shasum -a 256 -c SHA256SUMS --ignore-missing
 
 If a hash does not match, delete the file and download again. Never run a binary whose hash
 you could not confirm.
+
+**Check who built it.** Every release is attested: GitHub records that these exact files came
+out of this repository's release workflow, and the record can be verified without trusting the
+maintainer:
+
+```bash
+gh attestation verify ksv-0.1.0-beta.2-x86_64-unknown-linux-musl.tar.gz --repo keelspar/vault
+```
+
+**Check the checksums themselves.** `SHA256SUMS` is signed; `SECURITY.md` has the one
+`openssl` command that verifies the signature and the key fingerprint to compare.
+
+**Rebuild it.** The release binaries are reproducible: same compiler, same source, same bytes.
+The commands are in [Building from Source](Building-from-Source.md#reproducible-builds).
+
+**Optional second opinion:** release archives are submitted to VirusTotal by the release
+workflow. Paste the hash from `SHA256SUMS` after
+`https://www.virustotal.com/gui/file/` to see the report. An unsigned Rust binary sometimes
+trips one or two heuristic engines; read the report, don't just count red entries.
 
 ## 3. Unpack and run
 
@@ -66,8 +85,8 @@ cd $HOME\Tools\ksv
 **Linux / macOS:**
 
 ```bash
-tar xzf ksv-0.1.0-beta.1-x86_64-unknown-linux-musl.tar.gz
-cd ksv-0.1.0-beta.1-x86_64-unknown-linux-musl
+tar xzf ksv-0.1.0-beta.2-x86_64-unknown-linux-musl.tar.gz
+cd ksv-0.1.0-beta.2-x86_64-unknown-linux-musl
 chmod +x ksv
 ./ksv --version
 ```
@@ -139,13 +158,37 @@ Then read [Choosing Geometry](Choosing-Geometry.md) if your data is large, small
 somewhere hostile, and [Backup Operations](Backup-Operations.md) before you make this your
 routine.
 
+## 7. Updating
+
+```bash
+ksv self-update --check    # what is the newest release?
+ksv self-update            # download it and verify it, install nothing
+ksv self-update --yes      # verify, then replace this binary
+```
+
+The signature check is the point of the command: `SHA256SUMS` is signed with a key whose public
+half is compiled into your binary, and the binary you download has to match that signed list. If
+either check fails, nothing is written.
+
+If you installed through `cargo`, `scoop` or `winget`, update through the same channel instead —
+`self-update` replaces the file it was installed as, which works, but your package manager will
+not know about it.
+
+Want a binary that cannot update itself at all? Build one:
+
+```bash
+cargo install keelspar --version 0.1.0-beta.2 --no-default-features
+```
+
 ## Things to know before you trust it
 
 - **The password is the only key.** Lose it and the data is gone. There is no reset, no
   recovery question, no support line.
 - **Not audited.** Beta software. Keep a second copy in another format until 1.0.
 - **The whole file is read into memory.** Sealing 1 GB needs roughly 1.4 GB of free RAM.
-- **Passwords given on the command line land in your shell history.** For real data, clear
-  history afterwards, or wait for `--password-file` in 0.2.
+- **A password given with `-p` lands in your shell history.** For real data use
+  `--password-file <path>` or pipe it with `-p -`.
+- **`-o` will not overwrite an existing file** unless you add `--force`. If a command stops
+  with `already exists`, that is the tool refusing to destroy something by accident.
 
 Next: [CLI Reference](CLI-Reference.md).

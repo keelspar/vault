@@ -38,7 +38,10 @@ impl fmt::Display for Error {
             Error::BadParam(s) => write!(f, "bad parameter: {s}"),
             Error::NoShards => write!(f, "no valid KSV1 shards found in the file"),
             Error::NotEnoughShards { present, need } => {
-                write!(f, "not enough shards: {present} of {need} needed — data is lost")
+                write!(
+                    f,
+                    "not enough shards: {present} of {need} needed — data is lost"
+                )
             }
             Error::WrongPassword => write!(f, "wrong password (key check value mismatch)"),
             Error::GeometryMismatch => write!(f, "shards from different containers mixed together"),
@@ -60,14 +63,22 @@ pub struct Kdf {
 impl Default for Kdf {
     /// ~19 MiB, 2 iterations: interactive-grade for a password-based KEK.
     fn default() -> Self {
-        Kdf { m_cost: 19_456, t_cost: 2, p_cost: 1 }
+        Kdf {
+            m_cost: 19_456,
+            t_cost: 2,
+            p_cost: 1,
+        }
     }
 }
 
 impl Kdf {
     /// Cheap parameters, for tests and demos only.
     pub fn fast() -> Self {
-        Kdf { m_cost: 8_192, t_cost: 1, p_cost: 1 }
+        Kdf {
+            m_cost: 8_192,
+            t_cost: 1,
+            p_cost: 1,
+        }
     }
 }
 
@@ -82,7 +93,11 @@ pub struct SealOptions {
 
 impl Default for SealOptions {
     fn default() -> Self {
-        SealOptions { k: 8, parity: 2, kdf: Kdf::default() }
+        SealOptions {
+            k: 8,
+            parity: 2,
+            kdf: Kdf::default(),
+        }
     }
 }
 
@@ -134,7 +149,10 @@ fn key_id(kek: &[u8; 32]) -> [u8; 8] {
     let tag = c
         .encrypt(
             XNonce::from_slice(&zero_nonce),
-            Payload { msg: &[], aad: AAD_KCV },
+            Payload {
+                msg: &[],
+                aad: AAD_KCV,
+            },
         )
         .expect("infallible");
     let mut id = [0u8; 8];
@@ -174,7 +192,10 @@ pub fn seal(plain: &[u8], password: &[u8], opt: &SealOptions) -> Result<Vec<u8>,
     let wrapped = cipher(&kek)
         .encrypt(
             XNonce::from_slice(&wrap_nonce),
-            Payload { msg: dek.as_ref(), aad: AAD_WRAP },
+            Payload {
+                msg: dek.as_ref(),
+                aad: AAD_WRAP,
+            },
         )
         .map_err(|_| Error::Aead)?;
     debug_assert_eq!(wrapped.len(), WRAPPED_DEK_LEN);
@@ -187,7 +208,10 @@ pub fn seal(plain: &[u8], password: &[u8], opt: &SealOptions) -> Result<Vec<u8>,
     let ct = cipher(&dek)
         .encrypt(
             XNonce::from_slice(&payload_nonce),
-            Payload { msg: plain, aad: &aad },
+            Payload {
+                msg: plain,
+                aad: &aad,
+            },
         )
         .map_err(|_| Error::Aead)?;
 
@@ -251,7 +275,10 @@ pub fn scan(buf: &[u8]) -> (Vec<Found>, Vec<Option<Vec<u8>>>) {
         let slen = marker.shard_len as usize;
         let data_start = pos + MARKER_LEN;
         let data_end = data_start + slen;
-        if slen == 0 || marker.k < 1 || marker.n < marker.k || marker.index >= marker.n
+        if slen == 0
+            || marker.k < 1
+            || marker.n < marker.k
+            || marker.index >= marker.n
             || data_end + 4 > buf.len()
         {
             pos += 1;
@@ -270,21 +297,35 @@ pub fn scan(buf: &[u8]) -> (Vec<Found>, Vec<Option<Vec<u8>>>) {
         let idx = marker.index as usize;
         if shards[idx].is_none() {
             shards[idx] = Some(data.to_vec());
-            found.push(Found { offset: pos, marker });
+            found.push(Found {
+                offset: pos,
+                marker,
+            });
         }
         pos = data_end + 4;
     }
     (found, shards)
 }
 
-fn load(buf: &[u8]) -> Result<(Marker, Vec<Option<Vec<u8>>>, usize), Error> {
+/// Shards in geometry order; `None` where a shard of the container is missing.
+type ShardSet = Vec<Option<Vec<u8>>>;
+
+fn load(buf: &[u8]) -> Result<(Marker, ShardSet, usize), Error> {
     let (found, shards) = scan(buf);
     if found.is_empty() {
         return Err(Error::NoShards);
     }
     let template = found[0].marker.clone();
     let n = template.n as usize;
-    let mut clean: Vec<Option<Vec<u8>>> = vec![None; n];
+    let k = template.k as usize;
+    // Second line of defence. `Marker::from_bytes` already refuses geometry the
+    // codec cannot handle, so this cannot fire today; it stays so that a future
+    // caller path that builds a Marker some other way still cannot reach the
+    // codec's assert! with untrusted numbers.
+    if n > rs::MAX_SHARDS || k < 1 || k > n {
+        return Err(Error::Corrupt);
+    }
+    let mut clean: ShardSet = vec![None; n];
     let mut foreign = 0usize;
     for f in &found {
         let m = &f.marker;
@@ -340,14 +381,23 @@ pub fn open(buf: &[u8], password: &[u8]) -> Result<Vec<u8>, Error> {
         &body[WRAP_NONCE_LEN + WRAPPED_DEK_LEN..WRAP_NONCE_LEN + WRAPPED_DEK_LEN + WRAP_NONCE_LEN];
 
     // the tail of the body is zero padding up to a whole number of shards —
-    // it is never fed to the AEAD, and its exact length comes from the marker
-    let ct_len = t.plaintext_len as usize + 16;
-    if body.len() < BODY_HEADER + ct_len {
+    // it is never fed to the AEAD, and its exact length comes from the marker.
+    // Both additions are checked: plaintext_len comes from untrusted bytes.
+    let ct_len = usize::try_from(t.plaintext_len)
+        .ok()
+        .and_then(|l| l.checked_add(16))
+        .ok_or(Error::Corrupt)?;
+    let body_end = BODY_HEADER.checked_add(ct_len).ok_or(Error::Corrupt)?;
+    if body.len() < body_end {
         return Err(Error::Corrupt);
     }
-    let ct = &body[BODY_HEADER..BODY_HEADER + ct_len];
+    let ct = &body[BODY_HEADER..body_end];
 
-    let kdf = Kdf { m_cost: t.kdf_m, t_cost: t.kdf_t, p_cost: t.kdf_p };
+    let kdf = Kdf {
+        m_cost: t.kdf_m,
+        t_cost: t.kdf_t,
+        p_cost: t.kdf_p,
+    };
     let kek = derive_kek(password, &t.salt, kdf)?;
     if key_id(&kek) != t.key_id {
         return Err(Error::WrongPassword);
@@ -356,7 +406,10 @@ pub fn open(buf: &[u8], password: &[u8]) -> Result<Vec<u8>, Error> {
     let dek = cipher(&kek)
         .decrypt(
             XNonce::from_slice(wrap_nonce),
-            Payload { msg: wrapped, aad: AAD_WRAP },
+            Payload {
+                msg: wrapped,
+                aad: AAD_WRAP,
+            },
         )
         .map_err(|_| Error::Aead)?;
     if dek.len() != 32 {
@@ -394,7 +447,8 @@ pub fn repair(buf: &[u8]) -> Result<Vec<u8>, Error> {
     let parity = t.n as usize - k;
     let chunks = rs::encode(&data_chunks, parity);
 
-    let mut out = Vec::with_capacity(FP.len() + chunks.len() * (MARKER_LEN + t.shard_len as usize + 4));
+    let mut out =
+        Vec::with_capacity(FP.len() + chunks.len() * (MARKER_LEN + t.shard_len as usize + 4));
     out.extend_from_slice(&FP);
     for (i, chunk) in chunks.iter().enumerate() {
         let mut m = t.clone();

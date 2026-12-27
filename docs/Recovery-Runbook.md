@@ -9,8 +9,9 @@ copy you have**.
 cp damaged.ksv working.ksv
 ```
 
-Every command below reads `working.ksv` and writes a new file. `ksv` itself never overwrites
-its input, but shell typos do.
+Every command below reads `working.ksv` and writes a new file. `ksv` never overwrites an
+existing output path — it stops with `already exists` unless you pass `--force` — so a typo
+in `-o` is now an error instead of a loss.
 
 ## Step 1 — diagnose before you touch anything
 

@@ -30,6 +30,17 @@ be destroyed and the file still reconstructs exactly. Run `ksv repair` to rebuil
 Then the data is gone, and no tool can help — the missing bytes were never written anywhere.
 Redundancy is not backup.
 
+## How do I keep the password out of my shell history?
+
+Pipe it or read it from a file:
+
+```bash
+pass show ksv | ksv open vault.ksv -o restored.db -p -
+ksv seal docs.tar -o docs.ksv --password-file /run/secrets/ksv
+```
+
+`-p <value>` remains for interactive use; it is the convenient option, not the safe one.
+
 ## Can I change the password later?
 
 Not with the 0.1 CLI. The format already supports it: the password derives a KEK that wraps a
@@ -66,7 +77,7 @@ hiding sizes matters more than repairability, this design is the wrong trade for
 
 ## Is the format stable?
 
-KSV1 is frozen for the beta line: containers sealed with 0.1.0-beta.1 open in every later 0.x
+KSV1 is frozen for the beta line: containers sealed with 0.1.0-beta.1 or beta.2 open in every later 0.x
 and 1.x build. An incompatible future format would get a new version byte, and old readers
 would reject it explicitly rather than misread it. See [KSV1 Format](KSV1-Format.md).
 
@@ -78,8 +89,14 @@ being reimplemented.
 
 ## Does it phone home? Any telemetry?
 
-No network code at all. The binary reads a file, writes a file, and prints. You can run it in
-an air-gapped machine.
+No. Nothing checks for updates on its own and nothing is reported anywhere. `seal`, `open`,
+`inspect`, `repair` and `shred` never open a socket, so you can run them on an air-gapped
+machine.
+
+`ksv self-update` is the only command that uses a network, and only because you typed it. It
+fetches through the system `curl` and refuses anything whose Ed25519 signature and `sha256` do
+not match the key compiled into the binary. Build with `--no-default-features` and even that
+command is gone.
 
 ## Can it be recovered if the file is half deleted?
 
@@ -95,8 +112,7 @@ third-party audit. Do not make it the only copy of anything irreplaceable.
 ## Why is there a "Star this repo" button in the README?
 
 Because the project is free, has no telemetry and asks for nothing else. Stars are how a
-maintainer decides what to build next and how a reader decides whether a project is alive. If
-the tool saved you a file, that button is the whole payment.
+maintainer decides what to build next, and how a reader decides whether a project is alive.
 
 ## Can I use it commercially? Can I fork it and sell it?
 

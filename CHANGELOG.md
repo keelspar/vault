@@ -5,32 +5,92 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html), with pre-1.0 breaking changes
 incrementing the minor version.
 
-## [Unreleased]
+## [0.1.0-beta.2] — 2026-12-27
+
+Safety and scripting. No change to the container format: files sealed with beta.1 open with
+beta.2 and the other way round, because KSV1 is unchanged.
 
 ### Added
 
-- Documentation in [`docs/`](docs/Home.md): getting started, CLI reference, geometry
-  guidance, threat model, recovery runbook, backup operations, troubleshooting, FAQ, KSV1
-  byte-level specification, build instructions and a repository map.
+- **`ksv self-update`** — an explicit update command, the only code that touches a network.
+  Downloads through the system `curl`, verifies an Ed25519 signature over `SHA256SUMS` with a
+  key compiled into the binary, checks the `sha256` of the binary, and writes nothing unless
+  both match. `--check` reports, `--yes` installs. No background checks, no state file.
+- **Signed releases.** `release.yml` signs `SHA256SUMS` with the release key, verifies the
+  signature against the public key in the repository before publishing, and attaches the
+  signature alongside the archives. Verification instructions are in `SECURITY.md`.
+- Bare binaries (`ksv-<target>`) are attached to every release next to the archives; that is
+  what `self-update` downloads.
+- **Build provenance attestations** for every release file, verifiable with
+  `gh attestation verify <file> --repo keelspar/vault`.
+- **Known-answer vectors** in `tests/vectors/`: a frozen container, its plaintext and its
+  hashes, so an independent implementation can be checked against something other than its own
+  output. Six tests, including one that fails if the vector file is regenerated.
+- **Property tests** (`proptest`) for GF(256) arithmetic and erasure recovery: every loss
+  pattern up to the parity budget, rather than a handful of hand-picked ones.
+- **Fuzzing**: two libFuzzer targets (marker parser, whole container), run nightly in CI with
+  the crash input kept as an artifact. A 60-second local run does about 12 million marker
+  parses.
+- OpenSSF Scorecard runs weekly and publishes its score, including the checks that fail.
+- All GitHub Actions are pinned by commit hash instead of by tag, and the release toolchain is
+  pinned to 1.85.0 so a rebuild produces the same bytes.
+- The release workflow publishes to crates.io by itself when a `CRATES_TOKEN` secret is set, so
+  pushing the tag is the entire release.
+- `--password-file <path>` and `-p -` (read the password from stdin), so passphrases no longer
+  have to appear in shell history or in the process list.
+- `ksv inspect --json` — one-line machine-readable report for scripts and cron jobs.
+- Distinct exit codes: `2` bad usage, `3` wrong password, `4` not enough shards, `1` other
+  failures. Scripts can branch without parsing English prose.
+- `cargo audit` and a 1.85.0 MSRV build in CI, so the declared minimum stays honest and known
+  advisories fail the build.
+- VirusTotal submission of every release archive from the release workflow, once a
+  `VT_API_KEY` secret is configured.
 
 ### Changed
 
-- `THIRD-PARTY-NOTICES.md` is regenerated from `Cargo.lock`: it now lists all 36 crates with
-  their real versions and a role column, instead of an outdated list that named versions the
-  lockfile does not contain.
-- `ROADMAP.md` is rewritten to match the documented release plan and to correct two claims
-  that no longer held: the measured decoding speed and the licensing of the Python and npm
-  packages, which are Apache-2.0 like the crate.
-- `SECURITY.md` no longer recommends a `--password-file` flag that does not exist in 0.1, and
-  no longer promises a bounty tied to "commercial licensing".
+- `self-update` is a cargo feature, on by default. `--no-default-features` builds a binary with
+  no update code at all — no `curl` call, nothing that could be pointed elsewhere.
 
-### Removed
+- **Output files are never overwritten without `--force`.** A mistyped `-o` used to destroy
+  whatever was at that path; for a tool that promises not to lose data that was the worst
+  defect it had.
+- `rust-version` corrected from 1.73 to **1.85**. The old number was wrong twice over:
+  `Cargo.lock` uses lockfile format v4 (needs 1.78), and `zeroize 1.9` needs edition-2024
+  support in Cargo (1.85). Verified by building and testing on 1.85.0, which now runs in CI.
 
-- `PROJECT.md`, internal working notes that were never meant to be published.
+### Security
 
-Planned for 0.2.0-beta.1: streaming I/O, separate shard files, `--password-file`,
-`ksv rekey`, faster GF(256) decoding, hybrid X25519 + ML-KEM-768 key wrap behind a flag.
-See [ROADMAP.md](ROADMAP.md).
+- A forged marker claiming more than 254 shards no longer aborts the process; the geometry is
+  validated before it reaches the Reed–Solomon codec, and a test forges exactly that file.
+- Size arithmetic on `plaintext_len` from the marker is checked, so a hostile container
+  cannot overflow a length computation.
+- Output files are created atomically with `create_new` instead of check-then-write, closing a
+  time-of-check/time-of-use gap on the output path.
+- Output files are written with mode `0600` on Unix, so plaintext from `open` is not readable
+  by other local users.
+- The written file is `fsync`ed before success is reported.
+- The password is held in a zeroizing buffer in the CLI.
+- **Marker geometry is validated when the marker is parsed**, not only in `vault::load`. A shard
+  whose marker claims more than 254 shards, or `k > n`, now counts as damaged instead of making
+  the whole container unreadable — and the `assert!` inside the Reed–Solomon codec is no longer
+  reachable from the public `format::Marker` API at all. Found by the new fuzz target within
+  forty seconds of its first run.
+
+### Build
+
+- The repository no longer ships a `rust-toolchain.toml`. A toolchain file takes precedence over
+  the toolchain a CI job selects, which would have turned the 1.85 MSRV job into a second
+  stable job. `rust-version` in `Cargo.toml` is now the only statement of the floor.
+
+### Documentation
+
+- [`docs/`](docs/Home.md): getting started, CLI reference, geometry guidance, threat model,
+  recovery runbook, backup operations, troubleshooting, FAQ, the KSV1 byte-level
+  specification, build instructions and a repository map.
+- An animated demo on the front page of the README, generated from a real run.
+- `THIRD-PARTY-NOTICES.md` regenerated from `Cargo.lock`: 36 crates, real versions, a role
+  column, and no more claim that the project is proprietary.
+
 
 ## [0.1.0-beta.1] — 2026-12-26
 

@@ -2,12 +2,60 @@
 
 ## Requirements
 
-- Rust **1.85** or newer (the crate declares `rust-version = "1.73"`, the toolchain file pins
-  `stable`; CI builds with current stable).
+- Rust **1.85** or newer. The crate declares `rust-version = "1.85"`: `Cargo.lock` uses
+  lockfile format v4, and `zeroize 1.9` needs edition-2024 support, which arrived in Cargo
+  1.85. The toolchain file pins `stable`, and CI also builds and tests once on 1.85.0 so the
+  declared floor stays honest.
 - No C compiler, no system libraries, no OpenSSL — the crypto is pure Rust.
 - ~1 GB free disk for `target/`.
 
 Install Rust if needed: [rustup.rs](https://rustup.rs).
+
+## Reproducible builds
+
+The release binaries are reproducible against the compiler version recorded in the release
+workflow (currently `1.85.0`, the same version the MSRV job uses). Two builds of the same source
+with that compiler produce identical bytes, in different directories:
+
+```bash
+rustup toolchain install 1.85.0 --profile minimal
+cargo +1.85.0 build --release --locked
+sha256sum target/release/ksv
+```
+
+Compare that hash with the bare binary attached to the release (`ksv-<target>`, in
+`SHA256SUMS`). Checked on 2026-12-27: two builds from different paths, same source, same
+compiler → the same `sha256`.
+
+A different `rustc` version will produce different bytes. That is why the release workflow pins
+the compiler rather than tracking `stable`.
+
+## Known-answer vectors
+
+`tests/vectors/` holds a container sealed once and committed as bytes, with its plaintext,
+password, geometry and hashes. Any KSV1 implementation — yours, not only this one — must open it
+to that exact plaintext. See `tests/vectors/README.md`.
+
+## Building without the update code
+
+`self-update` is a default cargo feature. A binary that contains no update path at all — no
+`curl` call, no signature check, nothing to misuse — is one flag away:
+
+```bash
+cargo build --release --no-default-features
+```
+
+In that binary `ksv self-update` exists only to explain that it was compiled out. Everything
+else behaves identically.
+
+## The minimum Rust version
+
+`Cargo.toml` declares `rust-version = "1.85"`, and a CI job builds and tests on exactly that
+toolchain so the claim stays true.
+
+There is deliberately no `rust-toolchain.toml`. A toolchain file in the repository takes
+precedence over the toolchain a CI job selects, so the file would quietly turn the 1.85 job
+into a second stable job — a promise tested only against itself.
 
 ## Build and test
 
@@ -22,12 +70,15 @@ cargo test --release --locked
 `--locked` uses the repository's `Cargo.lock`, so you build exactly the dependency versions
 the release was built from. Drop it only if you are deliberately testing newer dependencies.
 
-Expected test result: **19 tests** — 6 unit tests inside the library (marker round trip, GF
-arithmetic, CRC) and 13 integration tests in `tests/vault.rs` (round trips at six sizes, loss
+Expected test result: **49 tests** — 18 unit tests inside the library (marker round trip, GF
+arithmetic, CRC, and the update verifier), 19 integration tests in `tests/vault.rs`, 6 property
+tests in `tests/properties.rs` and 6 known-answer tests in `tests/vectors.rs` (round trips at six sizes, loss
 of any set of shards, loss beyond parity producing an honest error, bit rot inside a shard,
 silent corruption with a valid CRC being caught by the AEAD, wrong password, repair without a
 password, recovery from a truncated file, random bytes rejected, a single shard's marker
-describing the whole geometry, and two CLI tests).
+describing the whole geometry, seven CLI tests covering version output, unknown options, overwrite
+refusal, passwords from a file and from stdin, JSON output, exit codes and output file
+permissions, plus a test that a forged marker is refused instead of crashing the process).
 
 Install into `~/.cargo/bin`:
 
@@ -76,10 +127,10 @@ cargo package --allow-dirty --no-verify
 The published crate is the library plus the `ksv` binary; the published package name is
 `keelspar`, the library and binary are both named `ksv`.
 
-Because `0.1.0-beta.1` is a pre-release, installing it requires the explicit version:
+Because `0.1.0-beta.2` is a pre-release, installing it requires the explicit version:
 
 ```bash
-cargo install keelspar --version 0.1.0-beta.1
+cargo install keelspar --version 0.1.0-beta.2
 ```
 
 ## Code layout

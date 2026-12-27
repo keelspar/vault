@@ -13,6 +13,7 @@ of the file — a wiped block, a truncated upload, a dying drive — does not lo
 
 [![Release](https://img.shields.io/github/v/release/keelspar/vault?include_prereleases&style=for-the-badge&color=4A90D9&labelColor=0D1219)](https://github.com/keelspar/vault/releases)
 [![CI](https://github.com/keelspar/vault/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/keelspar/vault/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/keelspar?style=for-the-badge&color=4A90D9&labelColor=0D1219)](https://crates.io/crates/keelspar)
 [![License](https://img.shields.io/badge/license-Apache--2.0-0D1219?style=for-the-badge&labelColor=0D1219)](LICENSE)
 [![Status](https://img.shields.io/badge/status-beta-0D1219?style=for-the-badge&labelColor=0D1219)](ROADMAP.md)
 [![Format](https://img.shields.io/badge/format-KSV1-0D1219?style=for-the-badge&labelColor=0D1219)](#the-format)
@@ -25,10 +26,17 @@ of the file — a wiped block, a truncated upload, a dying drive — does not lo
 
 </div>
 
-> **A star is the only payment we ask for.** It is how we decide which platform to build
-> next, and it is the first thing an auditor, a contributor or an investor looks at. If
-> Keelspar Vault saved even one file of yours, press the ⭐ in the top-right corner — it
-> takes a second and it genuinely moves the project forward.
+> **If this saved a file of yours, star the repository.** Stars are how a maintainer decides
+> what to build next, and how a stranger decides whether a project is still alive. One click,
+> no account needed.
+
+<br />
+
+<div align="center">
+<img src="assets/demo.gif" alt="Sealing a 2 MB file, destroying 3 of its 11 shards, and restoring it byte for byte" width="100%" />
+<br />
+<sub>A real session: 2 MB sealed, 3 of 11 shards destroyed, the file comes back byte for byte.</sub>
+</div>
 
 ---
 
@@ -89,6 +97,33 @@ $ ksv repair damaged.ksv -o healed.ksv               # no password required
 **Repair runs on ciphertext.** A backup host, a storage provider or an SRE can heal shards
 it has no ability to read. That property alone is worth the format.
 
+## Updates, and the only time ksv uses a network
+
+`seal`, `open`, `inspect`, `repair` and `shred` open no sockets: they read the file you name,
+write the file you name, and print. Randomness comes from the operating system. The binary runs
+on an air-gapped machine, and `cargo build --release --no-default-features` compiles the update
+code out entirely.
+
+`ksv self-update` is the one command that touches a network, and it never runs on its own:
+
+```bash
+ksv self-update --check    # what is the newest release?
+ksv self-update            # download and verify it, install nothing
+ksv self-update --yes      # verify, then replace this binary
+```
+
+It downloads through the system `curl`, so no TLS stack is compiled into ksv. Trust does not
+come from the transport: every release publishes `SHA256SUMS` and an Ed25519 signature over its
+exact bytes, and the public key is compiled into the binary —
+`929cc6fd784c9b09239eb3232bd9691a4d81e808b37f8501575e41380124bc37`. If the signature or the
+`sha256` does not match, nothing is written anywhere. Verifying by hand is one command, in
+[SECURITY.md](SECURITY.md).
+
+Releases are also attested by GitHub Actions — `gh attestation verify <file> --repo
+keelspar/vault` — and reproducible: the same compiler and the same source produce the same
+bytes. `tests/vectors/` holds a known-answer container that any independent reader of the
+format can test against.
+
 ## The format
 
 <img src="assets/diagram-format.svg" alt="KSV1 byte layout" width="100%" />
@@ -109,8 +144,8 @@ offset**, so shifted, truncated and reordered files still open.
 | 32 | 4 | 1.13× | 11% | 87 MB/s | 1.2 s |
 | 64 | 8 | 1.13× | 11% | 55 MB/s | 2.1 s |
 
-Argon2id adds ~32 ms per container on purpose: it is the cost of a password that cannot be
-brute-forced on a stolen laptop.
+Argon2id adds ~32 ms to every container on purpose. That is the cost of one guess against a
+stolen file, which is what makes a stolen file uninteresting to guess at.
 
 ## Install
 
@@ -118,7 +153,7 @@ brute-forced on a stolen laptop.
 design — name the version explicitly:
 
 ```bash
-cargo install keelspar --version 0.1.0-beta.1
+cargo install keelspar --version 0.1.0-beta.2
 ```
 
 Once the stable `0.1.0` is out, plain `cargo install keelspar` works.
@@ -141,19 +176,35 @@ cd vault && cargo build --release
 [release](https://github.com/keelspar/vault/releases). Verify, then run:
 
 ```bash
-curl -LO https://github.com/keelspar/vault/releases/download/v0.1.0-beta.1/ksv-0.1.0-beta.1-x86_64-unknown-linux-musl.tar.gz
-curl -LO https://github.com/keelspar/vault/releases/download/v0.1.0-beta.1/SHA256SUMS
+curl -LO https://github.com/keelspar/vault/releases/download/v0.1.0-beta.2/ksv-0.1.0-beta.2-x86_64-unknown-linux-musl.tar.gz
+curl -LO https://github.com/keelspar/vault/releases/download/v0.1.0-beta.2/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
+The release workflow submits every archive to VirusTotal. Take the hash printed above and
+open `https://www.virustotal.com/gui/file/<hash>` — the report is usually there within minutes
+of publication.
+
 ```
-ksv seal    <in>     -o <out.ksv> -p <password> [--k 8] [--parity 3] [--fast-kdf]
-ksv open    <in.ksv> -o <out>     -p <password>
-ksv inspect <in.ksv>
+ksv seal    <in>     -o <out.ksv> [password] [--k 8] [--parity 3] [--fast-kdf]
+ksv open    <in.ksv> -o <out>     [password]
+ksv inspect <in.ksv> [--json]
 ksv repair  <in.ksv> -o <healed.ksv>          # no password — ciphertext only
 ksv shred   <in.ksv> -o <damaged.ksv> --count 3 [--seed 7]
 ksv --version
 ```
+
+The password can be given as `-p <pass>`, piped with `-p -`, or read from a file with
+`--password-file <path>`. Nothing is overwritten without `--force`, and `inspect --json`
+plus distinct exit codes make the tool scriptable:
+
+| Exit | Meaning |
+|---|---|
+| `0` | success |
+| `1` | I/O error, corrupt container, output file exists |
+| `2` | bad usage |
+| `3` | wrong password |
+| `4` | not enough shards — the data is lost |
 
 ## Beta
 

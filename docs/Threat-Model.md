@@ -83,9 +83,42 @@ Nothing above is novel. The novelty — and the risk — is in the *composition*
 layout, the scanning rule, the binding of geometry into AAD, and the recovery path. That is
 exactly the part that has not been audited.
 
+## Small things that are handled, and small things that are not
+
+Handled by the CLI: output files are created with `create_new` (no check-then-write race),
+written `0600` on Unix, and flushed with `fsync` before success is reported. The password is
+zeroized after use.
+
+Not handled, and worth knowing: the password and the plaintext live in ordinary process
+memory while the tool runs — no `mlock`, no protection from a core dump or a debugger on an
+account with the same privileges. On a machine where another process runs as the same user,
+that process can read what `ksv` reads.
+
+## The update channel
+
+`ksv self-update` is the only command that talks to a network. What that changes:
+
+| Threat | What happens |
+|---|---|
+| Hostile mirror, poisoned DNS, or a machine in the middle | Can serve any bytes it likes. The Ed25519 signature over `SHA256SUMS` will not match the key in the binary, so nothing is installed. |
+| Tampered binary with an untouched checksum list | The `sha256` comparison fails, so nothing is installed. |
+| Someone who steals the release signing key | Can publish a release that existing binaries will accept. This is the real risk of any update channel, and why the key stays offline. |
+| A compromised GitHub account | Same as above for the release assets; but a release cannot be signed without the key, and the workflow verifies the signature before publishing. |
+| `curl` itself being hostile | `curl` is the transport; it could serve garbage or lie about what it downloaded. It cannot forge the signature, so the worst it achieves is a failed update. |
+| Updates for free? | No. The transport is HTTPS to github.com; nothing about the container leaves the machine, and nothing is sent back. |
+
+The signature covers `SHA256SUMS` only, and `SHA256SUMS` covers every asset by hash. Two
+consequences worth knowing: a release cannot be partially re-signed, and any file added to a
+release after signing is not covered by the signature and will not be accepted by the updater
+unless its hash is in the signed list.
+
+Auditable commands are better than invisible ones: nothing checks for updates in the
+background, so there is no timer, no state file, and no "it updated itself while I was not
+looking".
+
 ## Beta warning
 
-Version 0.1.0-beta.1 has **not been audited**. Treat it as a working, tested prototype:
+Version 0.1.0-beta.2 has **not been audited**. Treat it as a working, tested prototype:
 
 - keep another copy of anything you cannot afford to lose, in a different format;
 - do not deploy it as the only protection for other people's data;

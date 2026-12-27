@@ -14,4 +14,7 @@ pub mod gf;
 pub mod rs;
 pub mod vault;
 
-pub use vault::{inspect, open, repair, seal, shred, Kdf, Report, SealOptions};
+#[cfg(feature = "self-update")]
+pub mod update;
+
+pub use vault::{inspect, open, repair, seal, shred, Error, Kdf, Report, SealOptions};

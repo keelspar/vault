@@ -1,0 +1,28 @@
+[package]
+name = "ksv-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+keelspar = { path = ".." }
+
+[[bin]]
+name = "marker"
+path = "fuzz_targets/marker.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "container"
+path = "fuzz_targets/container.rs"
+test = false
+doc = false
+
+# Detached from the parent package on purpose: `cargo build` at the root must not
+# try to build libFuzzer, which needs a nightly toolchain.
+[workspace]

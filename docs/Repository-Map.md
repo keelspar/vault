@@ -12,7 +12,12 @@ What every file is for, and which ones need care before you change them.
 | `src/rs.rs` | systematic Reed–Solomon encode/decode | medium |
 | `src/lib.rs` | public library surface | medium — API stability |
 | `src/main.rs` | CLI: argument parsing, output formatting | low |
-| `tests/vault.rs` | behavioural contract, 13 integration tests | **high** — a broken test hides a broken container |
+| `src/update.rs` | `self-update`: curl transport, Ed25519 verification, binary swap — behind the `self-update` feature | **high** — it writes an executable |
+| `tests/vault.rs` | behavioural contract, 19 integration tests | **high** — a broken test hides a broken container |
+| `tests/properties.rs` | property tests for GF(256) and Reed–Solomon, every loss pattern | medium |
+| `tests/vectors.rs` | known-answer tests against a frozen container | **high** — a failure means the format moved |
+| `tests/vectors/` | `basic.ksv`, its plaintext, and the documented hashes | **high** — never regenerate it |
+| `fuzz/` | libFuzzer targets for the marker parser and whole containers | medium — nightly job |
 
 ## User-facing documentation
 
@@ -30,11 +35,13 @@ What every file is for, and which ones need care before you change them.
 | `THIRD-PARTY-NOTICES.md` | dependency licenses |
 | `CITATION.cff` | how to cite the project |
 | `NOTICE` | Apache-2.0 §4(d) attribution, required in redistributions |
+| `signing-key.pub.pem` | Ed25519 public key for release signatures; the same key is compiled into `src/update.rs` |
 
 ## Assets
 
 | Path | Content |
 |---|---|
+| `assets/demo.gif` | animated session on the first screen of the README |
 | `assets/banner.svg` | README hero |
 | `assets/diagram-pipeline.svg` | key hierarchy and data path |
 | `assets/diagram-recovery.svg` | recovery after loss of 3 of 11 shards |
@@ -45,12 +52,13 @@ What every file is for, and which ones need care before you change them.
 
 | Path | Content |
 |---|---|
-| `.github/workflows/ci.yml` | build + test on Linux, Windows, macOS; CLI smoke test; non-blocking lint |
-| `.github/workflows/release.yml` | on a `v*` tag: build five targets, package, checksum, attach to the release |
+| `.github/workflows/ci.yml` | build + test on Linux, Windows, macOS; CLI smoke test; non-blocking lint; `cargo audit`; a 1.85.0 MSRV build |
+| `.github/workflows/release.yml` | on a `v*` tag: build five targets, package, checksum, sign, attest provenance, optional VirusTotal submission, attach to the release, optional `cargo publish` |
+| `.github/workflows/scorecard.yml` | weekly OpenSSF Scorecard run, published score |
+| `.github/workflows/fuzz.yml` | nightly fuzzing, three minutes per target, crashes kept as artifacts |
 | `.github/dependabot.yml` | weekly cargo + monthly Actions updates, crypto crates grouped |
 | `.github/ISSUE_TEMPLATE/` | bug report, feature request, contact links |
 | `.github/CODEOWNERS` | review routing for the sensitive paths |
-| `rust-toolchain.toml` | pins `stable` (components are installed by the lint job) |
 | `.editorconfig`, `.gitattributes` | whitespace and line endings (LF everywhere, including on Windows) |
 
 ## Files that must never be regenerated casually
