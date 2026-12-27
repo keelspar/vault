@@ -90,7 +90,7 @@ above for the `openssl` command and the key fingerprint.
 gh attestation verify <file> --repo keelspar/vault
 ```
 
-**3. Rebuild it yourself.** With `rustc` 1.85.0 and `--locked`, the build is reproducible and
+**3. Rebuild it yourself.** With `rustc` 1.88.0 and `--locked`, the build is reproducible and
 must produce the same `sha256` as the bare binary in the release. Commands are in
 [Building from Source](docs/Building-from-Source.md#reproducible-builds).
 

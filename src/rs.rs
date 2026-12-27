@@ -66,6 +66,10 @@ pub fn decode(present: &[Option<Vec<u8>>], k: usize) -> Option<Vec<Vec<u8>>> {
 
     let len = present[idx[0]].as_ref()?.len();
     let mut data = vec![vec![0u8; len]; k];
+    // One byte position at a time: the loop variable indexes several slices at
+    // once (every survivor and every output row), so enumerate() over a single
+    // iterator would obscure the arithmetic rather than clarify it.
+    #[allow(clippy::needless_range_loop)]
     for b in 0..len {
         let s: Vec<u8> = use_idx
             .iter()

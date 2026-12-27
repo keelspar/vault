@@ -25,7 +25,7 @@ Detailed guidance lives in [`docs/Versioning-and-Roadmap.md`](docs/Versioning-an
 - `--json` for `inspect`, and exit codes that separate usage errors (2), wrong password (3)
   and lost data (4).
 - Output files are never overwritten without `--force`.
-- `cargo audit` and a 1.85.0 MSRV build in CI.
+- `cargo audit` and a 1.88.0 MSRV build in CI.
 - `ksv self-update`, explicit and signature-checked, plus signed `SHA256SUMS` for every release.
 
 ## 0.2 — practical scale

@@ -33,7 +33,7 @@ beta.2 and the other way round, because KSV1 is unchanged.
   parses.
 - OpenSSF Scorecard runs weekly and publishes its score, including the checks that fail.
 - All GitHub Actions are pinned by commit hash instead of by tag, and the release toolchain is
-  pinned to 1.85.0 so a rebuild produces the same bytes.
+  pinned to 1.88.0 so a rebuild produces the same bytes.
 - The release workflow publishes to crates.io by itself when a `CRATES_TOKEN` secret is set, so
   pushing the tag is the entire release.
 - `--password-file <path>` and `-p -` (read the password from stdin), so passphrases no longer
@@ -41,7 +41,7 @@ beta.2 and the other way round, because KSV1 is unchanged.
 - `ksv inspect --json` — one-line machine-readable report for scripts and cron jobs.
 - Distinct exit codes: `2` bad usage, `3` wrong password, `4` not enough shards, `1` other
   failures. Scripts can branch without parsing English prose.
-- `cargo audit` and a 1.85.0 MSRV build in CI, so the declared minimum stays honest and known
+- `cargo audit` and a 1.88.0 MSRV build in CI, so the declared minimum stays honest and known
   advisories fail the build.
 - VirusTotal submission of every release archive from the release workflow, once a
   `VT_API_KEY` secret is configured.
@@ -54,9 +54,31 @@ beta.2 and the other way round, because KSV1 is unchanged.
 - **Output files are never overwritten without `--force`.** A mistyped `-o` used to destroy
   whatever was at that path; for a tool that promises not to lose data that was the worst
   defect it had.
-- `rust-version` corrected from 1.73 to **1.85**. The old number was wrong twice over:
-  `Cargo.lock` uses lockfile format v4 (needs 1.78), and `zeroize 1.9` needs edition-2024
-  support in Cargo (1.85). Verified by building and testing on 1.85.0, which now runs in CI.
+- `rust-version` corrected from 1.73 to **1.88**, in two steps. The old number was wrong twice
+  over: `Cargo.lock` uses lockfile format v4 (needs 1.78), and `zeroize 1.9` needs edition-2024
+  support in Cargo (1.85). 1.85 turned out not to be enough either: moving the signing
+  dependency to `sha2 0.11` pulls in a crate that declares 1.88. Verified by building and
+  testing on 1.88.0, which CI repeats on every push.
+
+### Fixed
+
+- **`release.yml` was rejected as an invalid workflow and published nothing.** It tested
+  `secrets.*` inside step-level `if:` conditions, a context Actions does not expose there, so
+  the run failed before a single job started:
+  `Unrecognized named-value: 'secrets'`. Conditions now go through job-level `env` flags. The
+  signing step no longer skips silently when the key is missing — it stops the release with a
+  message, because an unsigned release is one `ksv self-update` refuses anyway.
+- **`RUSTSEC-2026-0620` (`curve25519-dalek` < 5.1.0, AVX-512 backend)** showed up in
+  `cargo audit`. Not reachable from this build — the release is compiled on stable, which never
+  selects that backend, and the crate is used only to verify signatures, so the worst case is a
+  valid signature read as invalid, not a forgery. Still, a tool that asks to be trusted should
+  not ship with a known advisory: `ed25519-dalek` 2.2 → 3.0, `curve25519-dalek` 4.1.4 → 5.1.1,
+  `sha2` 0.10 → 0.11, all in one step. The container format is untouched, and the signature
+  tests — including the one checked against the production key — pass unchanged.
+- **The lint job can no longer turn red on its own.** It ran on `stable` with
+  `continue-on-error`, so a new clippy release either broke the badge or hid a real warning.
+  The toolchain is pinned to 1.101.0 and the job blocks: a fix (`needless_range_loop` in the
+  Reed–Solomon decoder) was needed once, and now the result means something.
 
 ### Security
 
@@ -79,7 +101,7 @@ beta.2 and the other way round, because KSV1 is unchanged.
 ### Build
 
 - The repository no longer ships a `rust-toolchain.toml`. A toolchain file takes precedence over
-  the toolchain a CI job selects, which would have turned the 1.85 MSRV job into a second
+  the toolchain a CI job selects, which would have turned the MSRV job into a second
   stable job. `rust-version` in `Cargo.toml` is now the only statement of the floor.
 
 ### Documentation

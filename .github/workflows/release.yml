@@ -5,12 +5,17 @@ name: Release
 # the binaries are uploaded into it; otherwise the release is created here.
 #
 # Usage: Releases → Draft a new release → tag v0.1.0-beta.1 → Publish.
-# Secrets, both optional but strongly recommended:
-#   KSV_SIGNING_KEY — Ed25519 private key that signs SHA256SUMS. Without it the
-#                     release is published unsigned and `ksv self-update` will
-#                     refuse it. The step below verifies the signature against
-#                     signing-key.pub.pem before anything is published.
-#   VT_API_KEY      — VirusTotal API key, for a scan link per archive.
+# Secrets:
+#   KSV_SIGNING_KEY — required. Ed25519 private key that signs SHA256SUMS. The
+#                     job stops if it is absent: an unsigned release is one that
+#                     `ksv self-update` refuses, so publishing it would only
+#                     waste the version number. The signature is verified
+#                     against signing-key.pub.pem before anything is published.
+#   VT_API_KEY      — optional, VirusTotal API key, one scan link per archive.
+#   CRATES_TOKEN    — optional, publishes the crate to crates.io afterwards.
+#
+# Conditions never test `secrets.*`: that context is not available in `if:`, and
+# a workflow that does it is rejected as invalid before a single job starts.
 # GITHUB_TOKEN is provided by Actions; no secret to create.
 
 on:
@@ -59,10 +64,10 @@ jobs:
       # Pinned on purpose: release artefacts are reproducible only against a known
       # compiler, and the documented "rebuild and compare the hash" check is useless
       # if the release moves with `stable` every week.
-      - name: Rust toolchain 1.85.0
+      - name: Rust toolchain 1.88.0
         run: |
-          rustup toolchain install 1.85.0 --profile minimal
-          rustup default 1.85.0
+          rustup toolchain install 1.88.0 --profile minimal
+          rustup default 1.88.0
           rustup target add ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -151,12 +156,15 @@ jobs:
       # Ed25519 over the exact bytes of SHA256SUMS. `ksv self-update` refuses a
       # release whose signature does not match the key compiled into the binary.
       - name: Sign checksums
-        if: ${{ secrets.KSV_SIGNING_KEY != '' }}
         shell: bash
         env:
           KSV_SIGNING_KEY: ${{ secrets.KSV_SIGNING_KEY }}
         run: |
           set -euo pipefail
+          if [ -z "${KSV_SIGNING_KEY:-}" ]; then
+            echo "::error::The KSV_SIGNING_KEY secret is missing. Add it in Settings → Secrets and variables → Actions, or the binaries will be unsigned and ksv self-update will reject them."
+            exit 1
+          fi
           KEY="$RUNNER_TEMP/ksv-signing-key.pem"
           printf '%s\n' "$KSV_SIGNING_KEY" > "$KEY"
           chmod 600 "$KEY"
@@ -177,12 +185,17 @@ jobs:
       # Optional: fills in once a VT_API_KEY secret exists. Free VirusTotal keys allow
       # 4 requests per minute, hence the pause.
       - name: VirusTotal
-        if: ${{ secrets.VT_API_KEY != '' }}
         shell: bash
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
         run: |
           set -uo pipefail
+          # Optional step, decided at run time: an empty secret skips it. `if:` cannot
+          # test secrets at all, and a run-time check cannot make the file invalid.
+          if [ -z "${VT_API_KEY:-}" ]; then
+            echo "No VT_API_KEY secret — skipping VirusTotal."
+            exit 0
+          fi
           cd dist
           echo "| Archive | VirusTotal |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
@@ -221,14 +234,13 @@ jobs:
 
       # Optional: fills in once a CRATES_TOKEN secret exists. After this, publishing
       # a release is one command (`git push origin <tag>`) and nothing else.
-      - name: Rust toolchain 1.85.0
-        if: ${{ secrets.CRATES_TOKEN != '' }}
-        run: |
-          rustup toolchain install 1.85.0 --profile minimal
-          rustup default 1.85.0
-
       - name: Publish to crates.io
-        if: ${{ secrets.CRATES_TOKEN != '' }}
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_TOKEN }}
-        run: cargo publish --locked
+        run: |
+          set -euo pipefail
+          if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
+            echo "No CRATES_TOKEN secret — skipping crates.io."
+            exit 0
+          fi
+          cargo publish --locked

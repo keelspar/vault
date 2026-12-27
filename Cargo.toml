@@ -2,7 +2,7 @@
 name = "keelspar"
 version = "0.1.0-beta.2"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "Apache-2.0"
 repository = "https://github.com/keelspar/vault"
 documentation = "https://github.com/keelspar/vault#readme"
@@ -33,13 +33,13 @@ argon2 = "0.5"
 rand = "0.8"
 zeroize = "1"
 crc32fast = "1"
-ed25519-dalek = { version = "2", optional = true, default-features = false, features = ["std"] }
-sha2 = { version = "0.10", optional = true }
+ed25519-dalek = { version = "3", optional = true }
+sha2 = { version = "0.11", optional = true }
 serde_json = { version = "1", optional = true }
 
 [dev-dependencies]
-# Pinned by minor version: proptest 1.10 and later need Rust 1.88, and the MSRV job
-# builds the test suite on 1.85.
+# Pinned by minor version so a new proptest release cannot quietly raise the floor the
+# MSRV job checks; 1.9 is the version the suite is verified against.
 proptest = "~1.9"
 
 [profile.release]

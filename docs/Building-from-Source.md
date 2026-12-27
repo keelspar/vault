@@ -2,10 +2,10 @@
 
 ## Requirements
 
-- Rust **1.85** or newer. The crate declares `rust-version = "1.85"`: `Cargo.lock` uses
-  lockfile format v4, and `zeroize 1.9` needs edition-2024 support, which arrived in Cargo
-  1.85. The toolchain file pins `stable`, and CI also builds and tests once on 1.85.0 so the
-  declared floor stays honest.
+- Rust **1.88** or newer. The crate declares `rust-version = "1.88"`: `Cargo.lock` uses
+  lockfile format v4 and `zeroize 1.9` needs edition-2024 support, which arrived in Cargo 1.85,
+  while the signature check pulls in `sha2 0.11`, which declares 1.88. CI builds and tests once
+  on exactly 1.88.0 so the declared floor stays honest.
 - No C compiler, no system libraries, no OpenSSL — the crypto is pure Rust.
 - ~1 GB free disk for `target/`.
 
@@ -14,18 +14,22 @@ Install Rust if needed: [rustup.rs](https://rustup.rs).
 ## Reproducible builds
 
 The release binaries are reproducible against the compiler version recorded in the release
-workflow (currently `1.85.0`, the same version the MSRV job uses). Two builds of the same source
+workflow (currently `1.88.0`, the same version the MSRV job uses). Two builds of the same source
 with that compiler produce identical bytes, in different directories:
 
 ```bash
-rustup toolchain install 1.85.0 --profile minimal
-cargo +1.85.0 build --release --locked
+rustup toolchain install 1.88.0 --profile minimal
+cargo +1.88.0 build --release --locked
 sha256sum target/release/ksv
 ```
 
 Compare that hash with the bare binary attached to the release (`ksv-<target>`, in
-`SHA256SUMS`). Checked on 2026-12-27: two builds from different paths, same source, same
-compiler → the same `sha256`.
+`SHA256SUMS`). Checked again on 2026-12-27 after the move to 1.88.0: two builds from separate
+target directories, same source, same compiler → same bytes,
+`dee194a5c75ea75b6c49d6e88dd58dbec1f13f357971a832564874009d005799` (832 672 bytes on Linux
+x86_64). Only the Linux artefacts can be reproduced this way: the Windows and macOS binaries
+are built by the same workflow but with their own compilers, so compare them against
+`SHA256SUMS`, not against a local build.
 
 A different `rustc` version will produce different bytes. That is why the release workflow pins
 the compiler rather than tracking `stable`.
@@ -50,11 +54,11 @@ else behaves identically.
 
 ## The minimum Rust version
 
-`Cargo.toml` declares `rust-version = "1.85"`, and a CI job builds and tests on exactly that
+`Cargo.toml` declares `rust-version = "1.88"`, and a CI job builds and tests on exactly that
 toolchain so the claim stays true.
 
 There is deliberately no `rust-toolchain.toml`. A toolchain file in the repository takes
-precedence over the toolchain a CI job selects, so the file would quietly turn the 1.85 job
+precedence over the toolchain a CI job selects, so the file would quietly turn the 1.88 job
 into a second stable job — a promise tested only against itself.
 
 ## Build and test

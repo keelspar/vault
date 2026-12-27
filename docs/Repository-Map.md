@@ -52,7 +52,7 @@ What every file is for, and which ones need care before you change them.
 
 | Path | Content |
 |---|---|
-| `.github/workflows/ci.yml` | build + test on Linux, Windows, macOS; CLI smoke test; non-blocking lint; `cargo audit`; a 1.85.0 MSRV build |
+| `.github/workflows/ci.yml` | build + test on Linux, Windows, macOS; CLI smoke test; lint pinned to one clippy version; `cargo audit`; a 1.88.0 MSRV build |
 | `.github/workflows/release.yml` | on a `v*` tag: build five targets, package, checksum, sign, attest provenance, optional VirusTotal submission, attach to the release, optional `cargo publish` |
 | `.github/workflows/scorecard.yml` | weekly OpenSSF Scorecard run, published score |
 | `.github/workflows/fuzz.yml` | nightly fuzzing, three minutes per target, crashes kept as artifacts |

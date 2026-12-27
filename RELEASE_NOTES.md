@@ -60,9 +60,15 @@ fi
 
 **The declared minimum Rust version was wrong.** `rust-version` said 1.73 — wrong twice:
 `Cargo.lock` uses lockfile format v4 (needs 1.78), and `zeroize 1.9` needs edition-2024 support
-in Cargo (1.85). It is now **1.85**, verified by building and running the whole test suite on
-1.85.0, which CI repeats on every push. CI also runs `cargo audit`, so a known advisory in a
-dependency fails the build.
+in Cargo (1.85). It is now **1.88**, verified by building and running the whole test suite on
+1.88.0, which CI repeats on every push.
+
+**A known advisory left the build.** `cargo audit` flagged `RUSTSEC-2026-0620` in
+`curve25519-dalek` 4.1.4 (arithmetic bug in its AVX-512 backend). That backend never gets
+compiled into these binaries — they are built on stable, and the crate is used only to verify
+signatures, so the worst case was a valid signature read as invalid. It is fixed anyway rather
+than waived: `ed25519-dalek` 3.0, `curve25519-dalek` 5.1.1, `sha2` 0.11, `cargo audit` clean.
+The container format did not move, and files sealed with beta.1 still open with beta.2.
 
 ## What is in this release
 
@@ -134,7 +140,7 @@ openssl pkeyutl -verify -pubin -inkey signing-key.pub.pem -rawin \
 gh attestation verify ksv-0.1.0-beta.2-x86_64-unknown-linux-musl.tar.gz --repo keelspar/vault
 
 # 3. the same compiler and the same source produce the same bytes
-cargo +1.85.0 build --release --locked && sha256sum target/release/ksv
+cargo +1.88.0 build --release --locked && sha256sum target/release/ksv
 ```
 
 Key fingerprint: `929cc6fd784c9b09239eb3232bd9691a4d81e808b37f8501575e41380124bc37`.
