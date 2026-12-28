@@ -31,6 +31,7 @@ permissions:
   contents: write
 
 jobs:
+  # Linux and Windows. macOS is a separate job: see build-macos.
   build:
     name: ksv ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
@@ -41,8 +42,7 @@ jobs:
       fail-fast: false
       matrix:
         # `selftest` is false wherever the built binary cannot run on the runner
-        # that produced it: the steps below execute it, and running an arm64
-        # binary on an Intel machine is not something GitHub gives us.
+        # that produced it: the step below executes it.
         include:
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
@@ -54,31 +54,14 @@ jobs:
             tool: cross
             gui: false
             selftest: false
-          # Built on the Intel image, cross-compiled. GitHub repeatedly failed to
-          # hand out a hosted arm64 macOS runner ("The job was not acquired by
-          # Runner of type hosted", three runs in a row, cancelled after 15
-          # minutes each), so this target stopped depending on that pool. The
-          # macOS SDK is universal and cargo passes `-arch arm64`, so the only
-          # thing lost is the ability to run the result here.
-          - target: aarch64-apple-darwin
-            os: macos-15-intel
-            tool: cargo
-            gui: true
-            selftest: false
-          # An Intel runner image, not the arm64 one: cross-compiling there put
-          # this job in the same saturated pool as Apple Silicon, and twice in a
-          # row it was never given a machine at all.
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
-            tool: cargo
-            gui: true
-            selftest: true
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             tool: cargo
             gui: true
             selftest: true
-    steps:
+    # The steps are shared with build-macos through a YAML anchor, so the two
+    # jobs cannot drift apart.
+    steps: &build_steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
@@ -193,8 +176,43 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+
+  # macOS gets a job of its own, one target at a time.
+  #
+  # On 2026-12-28 three release runs in a row failed here: the second macOS job
+  # sat in the queue and was cancelled after fifteen minutes with "The job was
+  # not acquired by Runner of type hosted". This account gets one hosted macOS
+  # runner at a time, so asking for two in parallel guarantees that one of them
+  # starves. `max-parallel: 1` asks for them in turn.
+  #
+  # aarch64 is cross-compiled on the Intel image: the macOS SDK is universal and
+  # cargo passes `-arch arm64`, and the arm64 runner pool is the one that kept
+  # failing. The only thing given up is running the result there, which is what
+  # `selftest: false` records.
+  build-macos:
+    name: ksv ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-15-intel
+            tool: cargo
+            gui: true
+            selftest: false
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+            tool: cargo
+            gui: true
+            selftest: true
+    steps: *build_steps
+
   publish:
-    needs: build
+    needs: [build, build-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
