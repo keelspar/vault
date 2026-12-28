@@ -49,12 +49,13 @@ jobs:
             os: ubuntu-latest
             tool: cross
             gui: false
-          # Explicit image, not `macos-latest`: on the beta.3 tag run GitHub could
-          # not hand out an arm64 macOS runner twice in a row ("not acquired by
-          # Runner of type hosted"), and a name that can point at a different
-          # image next quarter is the wrong thing to pin a release to anyway.
+          # `macos-latest` (arm64). On 2026-12-28 GitHub twice failed to hand out
+          # a runner for this label ("The job was not acquired by Runner of type
+          # hosted"), which cancelled the target while the other four built; a
+          # rerun is the fix. `macos-14` is not offered to this repository, so
+          # naming it only made the cancellation instant.
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-latest
             tool: cargo
             gui: true
           # An Intel runner image, not the arm64 one: cross-compiling there put
