@@ -131,14 +131,49 @@ Payload AEAD failure. Same handling as above.
 Argon2id rejected its parameters — this means a marker carries impossible KDF values, i.e.
 corruption. It cannot happen with a container produced by `seal`.
 
+### `error: this container asks for Argon2 parameters this build refuses`
+
+The marker asks for more Argon2 memory, passes or lanes than `ksv` will run (64 MiB, 16 and
+16). A container sealed by `ksv` never asks for that: the interactive profile uses 19 MiB and
+`--fast-kdf` 8 MiB. Treat the file as damaged or hostile — this is not a wrong password, and
+retrying or a bigger machine will not change the answer.
+
+### `error: open: -o … is the input file`
+
+`-o` named the file being read. `ksv` refuses even with `--force`, because
+`ksv open note.ksv -o note.ksv` would replace the container with its own plaintext and leave
+no way back. Write to another name.
+
 ---
+
+### Windows: *Windows protected your PC* / macOS: *the developer cannot be verified*
+
+Expected for an unsigned binary. The release **is** signed — but with an Ed25519 key over
+`SHA256SUMS`, checked by `ksv` itself, not with the Authenticode / Developer ID certificates that
+Windows and macOS want before they trust a publisher. Windows: **More info → Run anyway**, then
+compare the SHA-256 with `SHA256SUMS`. macOS: right-click → **Open**, or
+`xattr -d com.apple.quarantine ./ksv-…`. Why both kinds of signature exist, and how to check the one
+we have, is in [FAQ](FAQ.md#why-does-windows-warn-about-the-exe-and-macos-refuse-to-open-the-binary).
+
+### The process disappears with `Killed` and no message
+
+`seal` and `open` hold the whole file in memory and peak at about six times its size, so the kernel
+kills the process when the machine cannot spare that — there is no error to read, because there is no
+process left to print one. Above 64 MiB `ksv` prints `note: … budget about N of RAM` before it starts;
+if that number is larger than your free memory, split the file first or run it on a bigger machine.
+See [FAQ](FAQ.md#how-big-a-file-can-it-handle).
 
 ## Behaviour that surprises people
 
 **`ksv` with no arguments prints help and exits 0.** Intentional; nothing was attempted.
 
+**`inspect` exits `4` on a container that cannot be opened.** That is deliberate and matches
+`open`: the report is printed, then the exit code says whether the data is still there. A
+container that is damaged but repairable exits `0`. To see the report regardless, ignore the
+status: `ksv inspect x.ksv || true`.
+
 **A script needs to tell failures apart.** Exit codes are stable: `1` I/O or corrupt
-container, `2` bad usage, `3` wrong password, `4` not enough shards. See
+container, `2` bad usage, `3` wrong password, `4` not enough shards (or none at all survived). See
 [CLI Reference](CLI-Reference.md).
 
 **Sealing the same file twice gives different bytes.** Salt, DEK and nonces are random each
@@ -161,7 +196,7 @@ hardening doing its job. Reuse one container for many small files by packing the
 archive first.
 
 **`cargo install keelspar` installs nothing.**
-`0.1.0-beta.2` is a pre-release and cargo skips pre-releases by design:
+`0.1.0-beta.3` is a pre-release and cargo skips pre-releases by design:
 
 ```bash
 cargo install keelspar --version 0.1.0-beta.2

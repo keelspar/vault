@@ -1,6 +1,6 @@
 [package]
 name = "keelspar"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 edition = "2021"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -20,14 +20,23 @@ path = "src/lib.rs"
 name = "ksv"
 path = "src/main.rs"
 
+[[bin]]
+name = "ksv-gui"
+path = "src/gui.rs"
+required-features = ["gui"]
+
 [features]
 default = ["self-update"]
 # `self-update` is the only feature that can reach a network, and the only place
 # in the code that spawns a process. Build with --no-default-features for a binary
 # with no update code at all.
 self-update = ["dep:ed25519-dalek", "dep:sha2", "dep:serde_json"]
+# The desktop window. Off by default: `cargo build` still produces a console
+# binary with eight dependencies and no UI stack anywhere in its tree.
+gui = ["dep:eframe", "dep:rfd"]
 
 [dependencies]
+base64 = "0.22"
 chacha20poly1305 = "0.10"
 argon2 = "0.5"
 rand = "0.8"
@@ -36,6 +45,9 @@ crc32fast = "1"
 ed25519-dalek = { version = "3", optional = true }
 sha2 = { version = "0.11", optional = true }
 serde_json = { version = "1", optional = true }
+# Pinned to the last egui line that builds on the declared minimum (1.88).
+eframe = { version = "0.33", optional = true }
+
 
 [dev-dependencies]
 # Pinned by minor version so a new proptest release cannot quietly raise the floor the
@@ -46,3 +58,11 @@ proptest = "~1.9"
 opt-level = 3
 lto = true
 codegen-units = 1
+
+# The file picker is deliberately NOT a Linux dependency: the platform backends
+# on Windows and macOS are thin FFI, while the Linux one pulls in the D-Bus
+# portal stack (zbus, tokio, ashpd) — a lot of surface for a button, in a
+# program that promises not to talk to anything. Linux users drag a file onto
+# the window or paste a path.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+rfd = { version = "0.16", optional = true }

@@ -5,6 +5,174 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html), with pre-1.0 breaking changes
 incrementing the minor version.
 
+## [Unreleased]
+
+Nothing yet.
+
+### Added (later in the beta.3 cycle)
+
+- **`ksv verify`** — the question a backup tool is asked most, answered without side effects:
+  decrypts in memory, reports the shape of the container, writes nothing. Exit `0` / `3` / `4`
+  make it a monitoring check (`ksv verify nightly.ksv --password-file … --quiet || alert`), and
+  `--json` gives a program `plaintext_size`, `present`, `missing` and `key_id`.
+- **`ksv open --stdout`** — the plaintext through a pipe instead of into a file, with the summary
+  on stderr so `ksv open a.ksv --stdout -p - < secret | tar -x` works. Mutually exclusive with
+  `-o` and with `--json`: two things cannot own one stream.
+- **`--quiet` and `--json`** on `seal`, `open` and `verify`. The JSON is one object on one line,
+  built by hand (no serde), with strings escaped by `json_str`.
+- **`ksv completion bash|zsh|fish|powershell`** — the four scripts are compiled into the binary,
+  so a shell on a machine with no network still gets them.
+- **`ksv export-icon <png>`** — the window icon as a PNG, written by a 130-line encoder in
+  `src/icon.rs` (stored deflate, CRC-32, Adler-32) rather than by an image crate. A desktop
+  entry needs a file, and the tool that ships the icon should be able to produce it.
+- **`ksv --selftest`** — seals, armours, opens and re-opens a damaged container in memory, and
+  checks that a wrong password is refused. It is now run in CI and in the release job against the
+  packaged binary, which is the only check that proves a binary *starts* on that platform.
+- **`packaging/`** — a `.desktop` entry, a man page (`docs/ksv.1`), and winget/Scoop/Homebrew
+  manifests with the archive layout they have to match.
+
+### Changed
+
+- **Outputs are written atomically.** Every file `ksv` writes now goes to a sibling temporary
+  file, is flushed with `fsync`, and is renamed into place; the directory entry is flushed too.
+  Before, a kill or a full disk during `seal`/`open` left a truncated file that looked like
+  output. A failed run now leaves the previous file exactly as it was and no temporary behind.
+- `open` requires `-o` *or* `--stdout`; the error now says which.
+
+### Fixed
+
+- `verify`/`inspect` on a container with missing shards used to report the geometry only; the
+  `--json` report now carries `missing` as a real array.
+
+## [0.1.0-beta.3] — 2026-12-26
+
+The release that adds the window, the armoured messages and four passes of bug hunting.
+Container format unchanged: KSV1 is KSV1, so beta.1 and beta.2 files open with beta.3 and the
+other way round.
+
+### Added
+
+- **The docs said nothing about SmartScreen and Gatekeeper**, so the first thing a Windows or macOS
+  user sees is "Unknown publisher" or "cannot be verified" and nothing explains it. Both are now in
+  [FAQ](docs/FAQ.md) and [Troubleshooting](docs/Troubleshooting.md), together with the distinction
+  that matters: the release *is* signed with Ed25519 over `SHA256SUMS` (checked by `ksv`), but not
+  code-signed for the operating systems, and why.
+- **A note before a big file is read.** `seal` and `open` keep the whole file in memory and peak at
+  about six times its size; above 64 MiB they now print `note: … budget about N of RAM` on stderr.
+  The failure this prevents is ugly: on a small machine the kernel just says `Killed`, and nothing
+  in that message points at memory.
+- **A window icon**, drawn by `ksv::icon` rather than shipped as a PNG: the same sail as the
+  terminal banner, no image decoder in the tree, and the pixels are covered by four tests that
+  run without a desktop.
+- **`scripts/check-targets.sh`** — type-checks the Windows, macOS and musl targets from any
+  Linux machine (`cargo check` needs no linker), then builds and runs the static musl binary
+  and links the aarch64 artifact. The class of bug it catches is real: `#[cfg(windows)]` code
+  is never compiled by a Linux `cargo build`, and the only other place it is checked is CI.
+- **`ksv-gui`, a desktop window.** Two tabs — a message encrypted into paste-safe text, and a
+  file dragged onto the window — over the same `seal`/`open` the console binary calls. Behind
+  the `gui` cargo feature, so a plain `cargo build` still ships no UI code. It adds no network
+  code, no account and no settings file; the password is zeroized after use, like everywhere
+  else. Built for Windows, macOS and x86_64 Linux; Linux on ARM has no window yet. Files above
+  1 GB are refused with a message pointing at the console binary, because the window reads the
+  whole file into memory.
+- **Armoured text messages.** `-----BEGIN KSV MESSAGE-----` wraps the exact container bytes in
+  base64, so a ciphertext can travel through a chat window or an e-mail body and come back
+  unchanged. `ksv seal --armor` writes it, `ksv open` detects it, and a paste that lost its
+  `END` line is an error rather than a shorter message.
+- **A mark on first run.** `ksv` with no arguments prints a small ASCII sail above the usage
+  text, in colour when a terminal is watching and plain when it is piped — so nothing has to
+  strip art out of a log, and `NO_COLOR` is honoured.
+- **`ksv-gui --selftest`** seals, armours, dearmours and opens a message without a display and
+  exits non-zero on any mismatch; CI runs it on Linux, Windows and macOS, so a green build means
+  the binary starts and round-trips, not only that it compiled.
+
+### Changed
+
+- **`inspect` and `open` read armoured files**, so `ksv inspect note.asc` works on what the
+  window produced.
+- **`ksv::scan` returns every physically valid shard** (`Vec<Found>`) instead of a
+  deduplicated index list. Deciding which shard wins needs the container identity from the
+  markers, and that is `load`'s job — the library API change is what made the foreign-shard
+  fix possible. `Error` gained `DataLost` and `KdfLimits`, both reported by the CLI as
+  documented.
+
+### Fixed
+
+- **`self-update` offered a downgrade.** A build newer than the newest release — a beta.3 binary
+  while the latest tag was beta.2 — was told "0.1.0-beta.2 available", and `--yes` would have
+  performed that downgrade. Tags are now ordered (numbers first, then the pre-release, so
+  `beta.10` sorts after `beta.9` and `0.1.0` after `0.1.0-beta.3`), and a build ahead of the
+  latest release answers `ksv 0.1.0-beta.3 is newer than the latest release (0.1.0-beta.2) —
+  nothing to install`.
+- **`inspect` reported a lost container and exited `0`.** A script had to grep the word `LOST` to
+  tell a readable report from data loss, while `open` answered `4` for the same file. `inspect`
+  now prints the report and exits `4` when the container cannot be opened; a healthy or a
+  repairable one still exits `0`.
+- **`-o /dev/null` was refused** with "already exists — pass --force", and with `--force` it
+  failed on `chmod` and `fsync`. Writing into a device or a pipe is not an overwrite: the mode
+  and the flush are now done for regular files only.
+
+- **A file that grows while it is being read could exhaust memory.** `metadata().len()` followed
+  by `read()` is a race; the window now reads through a capped reader and refuses anything past
+  1 GB, with no window between the check and the read.
+- **“Overwrite” could write *through* a symbolic link**, pointing the write at a file the user
+  never chose. Overwriting now refuses a path that is a symlink.
+- **`is_armored` validated the whole file as UTF-8** just to look at its first 27 bytes, and a
+  binary container that was not valid UTF-8 took a different code path. It is a byte comparison
+  now, and the armour reader makes one pass instead of two.
+- **A startup failure on Windows was silent.** The window has no console there, so a failure to
+  open one looked like nothing happening; it now leaves `keelspar-startup-error.log` next to the
+  executable.
+- **Dropping several files on the window ignored all but the first**, quietly. It says so now.
+- **The seal summary printed the armour size as the container size** when `--armor` was used.
+- **The reproducibility claim was wrong and is now worded correctly.** Two builds of the same
+  source in the same environment are byte-identical, but the released binaries are not
+  reproducible on a different machine: absolute cargo paths end up in panic messages, so a
+  rebuild elsewhere hashes differently. What proves a download is the Ed25519 signature over
+  `SHA256SUMS` and the build attestation; the docs now say that instead of promising hash
+  equality.
+- **The Intel macOS build no longer shares a queue with Apple Silicon**, so a busy arm64 pool
+  cannot hold up the whole release.
+- **A file of a different container could make a healthy container unopenable.** A shard of
+  another container glued to the front of the file claimed `index 0`, so `inspect` reported
+  `10/10 present — openable` while `open` failed with `authentication failed: wrong key or
+  modified data`. The file now belongs to the container most of its shards agree on (salt,
+  key check value, geometry, length, KDF), and the stray shard is counted as *foreign*. This
+  matches what a hand-assembled or `cat`-ed backup does in practice.
+- **Argon2 parameters from the marker were used without limits.** The marker is protected by
+  a CRC, not a key, so `m_cost = 2_000_000` made `open` request 2 GiB and abort the process
+  when the allocation failed, and a large `t_cost` turned one file into minutes of CPU. Both
+  are now refused before Argon2 starts (limits: 64 MiB, 16 passes, 16 lanes), with a message
+  saying the file is damaged or hostile. `seal` applies the same limits, so it cannot produce
+  a container a later `ksv` refuses.
+- **`ksv open note.ksv -o note.ksv --force` replaced the container with its own plaintext**
+  and exited `0`: the only copy of the ciphertext gone, no warning. `-o` may no longer name
+  the input file, for `seal`, `open`, `repair` and `shred` alike, and hard links are caught
+  too.
+- **An empty password was accepted from `-p ""`,** although `-p -` and `--password-file`
+  already refused one. All three sources agree now: an empty password is a usage error.
+  Passing `-p` together with `--password-file` is also an error instead of silently using one.
+- **`shred --count 999999` printed `shredded 999999 shard(s)`** on a 10-shard container, and
+  shredding a file that is not a container reported success while destroying nothing. The
+  summary now says `shredded 10 of 10 shard(s)`, `--count 0` is a usage error, and a
+  shard-less input exits `1`.
+- **A value that looked like an option was rejected as one:** `-o -draft.ksv` and
+  `-p -secret` failed with `unknown option`. Words after an option that takes a value are now
+  values. A second operand (`ksv seal a.txt b.txt -o out.ksv`) is an error instead of sealing
+  only the first file and saying nothing.
+- **`-o` pointing at a directory said "already exists — pass --force to overwrite",** and
+  `--force` then failed with `Is a directory`. It now says `… is a directory — -o needs a file
+  path`, which is the thing the user can act on.
+- **A file that merely mentioned the format was reported as a destroyed container.** The
+  "data is lost" test looked for the four bytes `KSV1` anywhere in the file, so opening
+  `KSV1-Format.md` exited `4` with `this is a KSV1 container and none of its shards survive`.
+  It now looks for the full eight-byte container fingerprint.
+- **A container damaged beyond recovery exited `1` instead of `4`.** “No shards at all” and
+  “this is not a container” used to share a message and an exit code, so a script could not tell
+  lost data from a bad argument. If the KSV1 signature is intact and not one shard survives,
+  `open` now says `this is a KSV1 container and none of its shards survive — data is lost` and
+  exits `4`; random bytes still exit `1`.
+
 ## [0.1.0-beta.2] — 2026-12-27
 
 Safety and scripting. No change to the container format: files sealed with beta.1 open with

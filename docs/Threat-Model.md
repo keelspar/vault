@@ -22,6 +22,7 @@ about surviving the loss of the password, the device or the only copy.
 | **A wrong password being mistaken for corruption** | key check value distinguishes the two before any ciphertext is touched |
 | **Confidentiality at rest** | XChaCha20-Poly1305 under an Argon2id-derived key hierarchy |
 | **Offline password brute force** | Argon2id with 19 MiB and 2 passes per attempt (~32 ms), per-container salt |
+| **A file that costs more than it is worth** | KDF parameters read from the marker are checked before Argon2 runs: 64 MiB / 16 passes / 16 lanes, anything larger is refused instead of allocated. Shard count is capped at 254 and the plaintext length is bounds-checked, so a 1.5 KB file cannot ask for gigabytes or a day of CPU |
 | **Untrusted storage operator** | `repair` and `inspect` need no password; the operator can heal what it cannot read |
 
 ## Out of scope — not addressed, do not assume otherwise
@@ -118,7 +119,7 @@ looking".
 
 ## Beta warning
 
-Version 0.1.0-beta.2 has **not been audited**. Treat it as a working, tested prototype:
+Version 0.1.0-beta.3 has **not been audited**. Treat it as a working, tested prototype:
 
 - keep another copy of anything you cannot afford to lose, in a different format;
 - do not deploy it as the only protection for other people's data;

@@ -1,0 +1,198 @@
+.TH KSV 1 "2026-12-26" "ksv 0.1.0-beta.3" "User Commands"
+.SH NAME
+ksv \- seal a file into an encrypted container that survives losing shards
+.SH SYNOPSIS
+.B ksv
+.I command
+.RI [ options ]
+.br
+.B ksv seal
+.I in
+.B \-o
+.I out.ksv
+.RI [ password ]
+.RB [ \-\-k
+.IR n ]
+.RB [ \-\-parity
+.IR n ]
+.RB [ \-\-fast\-kdf ]
+.RB [ \-\-armor ]
+.RB [ \-\-quiet | \-\-json ]
+.br
+.B ksv open
+.I in.ksv
+.RB ( \-o
+.I out
+.B |
+.B \-\-stdout
+.RB ) " [ password ]"
+.RB [ \-\-force ]
+.RB [ \-\-quiet | \-\-json ]
+.br
+.B ksv verify
+.I in.ksv
+.RI [ password ]
+.RB [ \-\-quiet | \-\-json ]
+.br
+.B ksv inspect
+.I in.ksv
+.RB [ \-\-json ]
+.br
+.B ksv repair
+.I in.ksv
+.B \-o
+.I healed.ksv
+.br
+.B ksv shred
+.I in.ksv
+.B \-o
+.I damaged.ksv
+.B \-\-count
+.I n
+.RB [ \-\-seed
+.IR n ]
+.br
+.B ksv completion
+.RB { bash | zsh | fish | powershell }
+.br
+.B ksv export\-icon
+.I file.png
+.br
+.B ksv \-\-selftest
+.br
+.B ksv \-\-version
+.SH DESCRIPTION
+.B ksv
+encrypts a file with XChaCha20\-Poly1305, splits the result into
+.I k
+shards with Reed\-Solomon coding over GF(256) plus
+.I parity
+repair shards, and writes the whole thing as one container file.
+Any
+.I k
+shards reconstruct it, in any order; the container can lose any
+.I parity
+of them.
+.PP
+The password is stretched with Argon2id. The plaintext never touches the disk:
+the container is read into memory, opened there, and written out once.
+.SH PASSWORDS
+Three ways, in decreasing order of safety:
+.RS
+.TP
+.B \-\-password\-file
+.IR path
+first line of a file; for cron jobs and services.
+.TP
+.B \-p \-
+one line from stdin, so a secret manager can pipe it.
+.TP
+.BI \-p " passphrase"
+the command line: convenient, and visible in the process list.
+.RE
+.PP
+An empty password is refused from every source.
+.SH OPTIONS
+.TP
+.BR \-o ", " \-\-out " " \fIpath\fR
+where to write the output. An existing path is refused unless
+.B \-\-force
+is given, and is never the input file itself.
+.TP
+.B \-\-stdout
+.RB ( open
+only) write the plaintext to stdout for a pipe; the summary goes to stderr.
+.TP
+.B \-\-force
+overwrite an existing regular file.
+.TP
+.BI \-\-k " " n
+data shards, 1 to 200 (default 8).
+.TP
+.BI \-\-parity " " n
+repair shards, at least 1 (default 2). Data survives losing any
+.I n
+shards.
+.TP
+.B \-\-fast\-kdf
+pick the cheaper Argon2id parameters. Faster to open, cheaper to guess; for
+tests and throwaway containers.
+.TP
+.B \-\-armor
+write the container as base64 text that survives being pasted into a chat.
+.TP
+.B \-\-json
+one JSON object on stdout instead of the human summary.
+.TP
+.B \-\-quiet
+no summary. Errors still go to stderr.
+.TP
+.B \-\-password\-file " " \fIpath\fR
+read the password from the first line of a file.
+.TP
+.BI \-\-count " " n ", " \-\-seed " " n
+.RB ( shred
+only) how many shards to damage, and the seed that makes the damage repeatable.
+.SH EXIT STATUS
+.TP
+.B 0
+success.
+.TP
+.B 1
+failure: I/O error, corrupt container, output already exists.
+.TP
+.B 2
+bad usage.
+.TP
+.B 3
+wrong password; decided by a key check value before any decryption.
+.TP
+.B 4
+not enough shards, or the data is lost.
+.SH EXAMPLES
+Seal a file, damaging two shards later if you like:
+.PP
+.RS
+.nf
+ksv seal tax\-2025.tar -o tax.ksv \-p "$(pass show ksv)" \-\-parity 3
+ksv inspect tax.ksv
+ksv open tax.ksv \-o restored.tar \-p \-
+.fi
+.RE
+.PP
+Check a backup without writing anything:
+.PP
+.RS
+.nf
+ksv verify nightly.ksv \-\-password\-file /run/secrets/ksv \-\-quiet || alert
+.fi
+.RE
+.PP
+Stream through a pipe:
+.PP
+.RS
+.nf
+ksv open archive.ksv \-\-stdout \-p \- < /run/secrets/ksv | tar \-x \-C /restore
+.fi
+.RE
+.SH NOTES
+.B ksv
+never contacts the network unless you run
+.B ksv self\-update
+or
+.BR "ksv self\-update \-\-check" .
+No telemetry, no update check behind your back.
+.SH SEE ALSO
+.BR gpg (1),
+.BR age (1),
+.BR openssl (1)
+.PP
+The format is documented in
+.I docs/KSV1\-Format.md
+in the source tree; the full text of the reference is
+.IR docs/CLI\-Reference.md .
+.SH BUGS
+Report at https://github.com/keelspar/vault/issues \- include the output of
+.B ksv \-\-version
+and
+.BR "ksv \-\-selftest" .

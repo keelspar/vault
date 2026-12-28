@@ -7,7 +7,7 @@ with systematic Reed–Solomon over GF(256). Any `k` of `n` shards restore the f
 byte, and `repair` rebuilds the missing shards **without the password**, because it only
 ever touches ciphertext.
 
-- Version: **0.1.0-beta.2** · Container format: **KSV1** · License: **Apache-2.0**
+- Version: **0.1.0-beta.3** · Container format: **KSV1** · License: **Apache-2.0**
 - Binaries: [releases](https://github.com/keelspar/vault/releases)
 - Source: [github.com/keelspar/vault](https://github.com/keelspar/vault)
 
@@ -41,7 +41,9 @@ ksv seal secret.db -o vault.ksv -p "passphrase" --k 8 --parity 3
 ksv shred vault.ksv -o damaged.ksv --count 3 --seed 7   # destroy 3 of 11 shards
 ksv inspect damaged.ksv                                  # 8/11 present — openable
 ksv open damaged.ksv -o restored.db -p "passphrase"      # byte-identical
+ksv verify damaged.ksv -p "passphrase"                   # openable? writes nothing
 ksv repair damaged.ksv -o healed.ksv                     # needs no password
+ksv open healed.ksv --stdout -p "passphrase" | tar -x    # straight into a pipe
 ```
 
 `sha256(restored.db) == sha256(secret.db)`.

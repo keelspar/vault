@@ -153,7 +153,7 @@ stolen file, which is what makes a stolen file uninteresting to guess at.
 design — name the version explicitly:
 
 ```bash
-cargo install keelspar --version 0.1.0-beta.2
+cargo install keelspar --version 0.1.0-beta.3
 ```
 
 Once the stable `0.1.0` is out, plain `cargo install keelspar` works.
@@ -176,8 +176,8 @@ cd vault && cargo build --release
 [release](https://github.com/keelspar/vault/releases). Verify, then run:
 
 ```bash
-curl -LO https://github.com/keelspar/vault/releases/download/v0.1.0-beta.2/ksv-0.1.0-beta.2-x86_64-unknown-linux-musl.tar.gz
-curl -LO https://github.com/keelspar/vault/releases/download/v0.1.0-beta.2/SHA256SUMS
+curl -LO https://github.com/keelspar/vault/releases/download/v0.1.0-beta.3/ksv-0.1.0-beta.3-x86_64-unknown-linux-musl.tar.gz
+curl -LO https://github.com/keelspar/vault/releases/download/v0.1.0-beta.3/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
@@ -186,11 +186,15 @@ open `https://www.virustotal.com/gui/file/<hash>` — the report is usually ther
 of publication.
 
 ```
-ksv seal    <in>     -o <out.ksv> [password] [--k 8] [--parity 3] [--fast-kdf]
-ksv open    <in.ksv> -o <out>     [password]
-ksv inspect <in.ksv> [--json]
-ksv repair  <in.ksv> -o <healed.ksv>          # no password — ciphertext only
-ksv shred   <in.ksv> -o <damaged.ksv> --count 3 [--seed 7]
+ksv seal     <in>     -o <out.ksv> [password] [--k 8] [--parity 3] [--fast-kdf] [--armor]
+ksv open     <in.ksv> (-o <out> | --stdout) [password]
+ksv verify   <in.ksv> [password]              # is it still openable? writes nothing
+ksv inspect  <in.ksv> [--json]
+ksv repair   <in.ksv> -o <healed.ksv>         # no password — ciphertext only
+ksv shred    <in.ksv> -o <damaged.ksv> --count 3 [--seed 7]
+ksv completion <bash|zsh|fish|powershell>
+ksv export-icon <file.png>
+ksv --selftest                                 # does this binary work here?
 ksv --version
 ```
 
@@ -204,7 +208,23 @@ plus distinct exit codes make the tool scriptable:
 | `1` | I/O error, corrupt container, output file exists |
 | `2` | bad usage |
 | `3` | wrong password |
-| `4` | not enough shards — the data is lost |
+| `4` | not enough shards, or every shard destroyed — the data is lost |
+
+## A window, if you would rather not use a terminal
+
+`ksv-gui` is the same program with two tabs: **Text** (encrypt a message into a block you can
+paste into a chat) and **Files** (drag a file in, get `.ksv` out). It shares every line of the
+container implementation with the console binary — the same functions, the same format, the same
+errors — and contains no network code, no telemetry and no settings file.
+
+```bash
+cargo build --release --features gui    # ./target/release/ksv-gui
+```
+
+The release archives include it as `ksv-gui-<version>-<target>`, next to the console builds.
+Text messages travel between the two: `ksv seal note.txt -o note.asc --armor` writes the same
+`-----BEGIN KSV MESSAGE-----` block the window produces, and `ksv open note.asc` reads either
+form. Details and the honest list of limits: [docs/GUI.md](docs/GUI.md).
 
 ## Beta
 

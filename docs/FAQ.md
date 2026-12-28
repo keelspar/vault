@@ -98,6 +98,46 @@ fetches through the system `curl` and refuses anything whose Ed25519 signature a
 not match the key compiled into the binary. Build with `--no-default-features` and even that
 command is gone.
 
+## Why does Windows warn about the .exe, and macOS refuse to open the binary?
+
+Because the binaries are not code-signed for the operating systems, even though every release is
+signed. Two different signatures do two different jobs:
+
+- **The Ed25519 signature over `SHA256SUMS`** proves the download is the one this project built.
+  `ksv self-update` verifies it against a key compiled into the binary, and so can you with the
+  instructions in [SECURITY.md](../SECURITY.md). It is checked by `ksv`, not by Windows or macOS.
+- **An Authenticode / Apple Developer ID signature** is what makes SmartScreen say a publisher
+  instead of "Unknown publisher", and what lets Gatekeeper open the binary on a double-click. Both
+  cost money per year, and this project does not have them: the honest state is "unsigned, but
+  cryptographically verifiable by the tool itself".
+
+What you will actually see, and what to do:
+
+| System | What it says | What to do |
+|---|---|---|
+| Windows 11 | *Windows protected your PC* — "Unknown publisher" | **More info → Run anyway**. Then check the hash against `SHA256SUMS`; on Windows: `certutil -hashfile ksv-…exe SHA256` |
+| macOS | *"ksv" cannot be opened because the developer cannot be verified* | right-click → **Open**, or `xattr -d com.apple.quarantine ./ksv-…`, then run it |
+| Linux | nothing | `chmod +x` and run |
+
+If you would rather not touch an unsigned binary, build it yourself in one command —
+`cargo install keelspar --version 0.1.0-beta.3` — or use `ksv self-update`, which refuses to install
+anything whose signature does not verify.
+
+## How big a file can it handle?
+
+Whatever the machine's memory allows, and the multiplier is not small: `seal` holds the plaintext, the
+container, the reassembled body and the shards at once, and a 60 MB file measured a peak of 374 MB of
+resident memory — **about 6x the file size**. `open` reads the container and writes the plaintext, so
+budget the same order. A 1 GB file therefore wants roughly 6 GB of free RAM.
+
+`ksv` says so before it starts: above 64 MiB, `seal` and `open` print a note with the estimate. If the
+machine still cannot spare that, the kernel kills the process and the shell reports `Killed` — there is
+no error message to read, because there is no process left to write one. The window refuses anything
+over 1 GB for the same reason.
+
+The fix for this is streaming (a chunked container, so the file never has to fit in memory twice); until
+then the honest advice for very large files is to split them first.
+
 ## Can it be recovered if the file is half deleted?
 
 Depends on how the file was cut. If at least `k` shards remain — anywhere in the file, at any
@@ -126,3 +166,21 @@ Bugs: [issues](https://github.com/keelspar/vault/issues). Vulnerabilities: priva
 or the address in [SECURITY.md](../SECURITY.md) — never a public issue.
 
 Next: [Versioning and Roadmap](Versioning-and-Roadmap.md).
+
+## Does it survive a damaged disk, or only a few bad sectors?
+
+The second one, and the difference matters. Reed–Solomon repairs *localised* damage: a bad
+sector, a truncated copy, a block of bytes overwritten by a failed write. If `k` of the `n`
+shards are intact, the file comes back byte for byte.
+
+Corruption spread evenly across the whole container is a different story. Markers are protected
+by a CRC, so a shard that has been touched anywhere is discarded — and if every shard has been
+touched, every shard is discarded, which is the same as `k` surviving shards not existing. In a
+test with 400 random byte inversions across a 570 KB container, nothing opened, correctly and
+without a panic. The tool tells that case apart from “this is not a container at all”: the exit
+code is `4` and the message says the data is lost, while arbitrary bytes exit `1`.
+
+That is exactly why the roadmap item to write shards to separate files, and then to separate
+disks, is the highest-value change left: redundancy only protects against failures that are
+independent, and one corrupted file is not independent of itself.
+

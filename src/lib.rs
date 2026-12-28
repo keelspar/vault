@@ -9,12 +9,18 @@
 //! be rebuilt from any `k` of `n` surviving pieces — even if the rest was
 //! truncated, bit-rotted or overwritten.
 
+pub mod armor;
+pub mod banner;
 pub mod format;
 pub mod gf;
+pub mod icon;
+pub mod output;
 pub mod rs;
+pub mod suggest;
 pub mod vault;
 
 #[cfg(feature = "self-update")]
 pub mod update;
 
+pub use armor::{armor, dearmor, ArmorError};
 pub use vault::{inspect, open, repair, seal, shred, Error, Kdf, Report, SealOptions};

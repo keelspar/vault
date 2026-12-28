@@ -1,87 +1,75 @@
-Second beta. **The container format is unchanged** — a file sealed with beta.1 opens with
-beta.2 and the other way round. This release is about not losing data by accident, and about
-being usable from a script.
+Third beta. **The container format is unchanged** — KSV1 is KSV1, so a file sealed with beta.1
+or beta.2 opens with beta.3 and the other way round.
+
+This one is about the two things a recovery tool is actually asked for: *show me* (there is a
+window now, and armoured text you can paste into a chat) and *tell me my backup is still good*
+(`ksv verify`, which answers without writing anything). The rest is the console behaving like a
+Unix tool, and four passes of looking for the ways it could lose a file.
 
 ## What changed
 
-**`ksv self-update`, against a signed release.**
+**A window.** `ksv-gui` is the same program with a UI: drag a file onto it, or type a message
+and get paste-safe text back. Same `seal`/`open` underneath, same Argon2 parameters, same
+container — a file sealed in the window opens with `ksv open`, and the other way round. It adds
+no network code, no account and no settings file; the password is zeroized after use. Built for
+Windows, macOS and x86_64 Linux; Linux on ARM has no window yet. Behind a cargo feature, so
+`cargo install keelspar` still gives you the console binary alone.
+
+**Armoured messages.** `ksv seal --armor` wraps the exact container bytes in
+`-----BEGIN KSV MESSAGE-----`, base64-encoded, so a ciphertext survives being pasted into a
+chat or an e-mail body. `ksv open` detects it. An armoured block is read only as a whole: a
+paste that lost its `END` line is an error, not a shorter message.
+
+**`ksv verify` — is this container still openable?** Decrypts in memory, checks the password,
+reports the geometry, writes nothing:
+
+```
+$ ksv verify backup.ksv -p -
+verified  backup.ksv  ok
+  plaintext      4194304 bytes  (decrypted in memory, nothing written)
+  shards         12/12 present
+  key id         126445fdebc05b26
+```
+
+Exit `0` openable, `3` wrong password, `4` the data is lost. That is a monitoring check:
 
 ```bash
-ksv self-update --check    # what is the newest release?
-ksv self-update            # download and verify it, install nothing
-ksv self-update --yes      # verify, then replace this binary
+ksv verify nightly.ksv --password-file /run/secrets/ksv --quiet || alert "backup is gone"
 ```
 
-It is the only command in ksv that touches a network, and it never runs on its own: no timer,
-no state file, no check in the background. The download goes through the system `curl`, so no
-TLS stack is compiled in; the trust comes from an Ed25519 signature over `SHA256SUMS` checked
-against a key compiled into the binary (`929cc6fd…24bc37`). A bad signature or a hash mismatch
-installs nothing.
-
-Every release now carries `SHA256SUMS.sig` and bare binaries next to the archives, and
-`SECURITY.md` has the one `openssl` command that verifies a release without trusting ksv at
-all. Want none of this in the binary? `cargo install keelspar --no-default-features` compiles
-the update code out.
-
-**Nothing is overwritten without `--force`.** Every command that writes a file now stops if
-the output path is taken:
-
-```
-$ ksv seal secret.db -o report.txt -p 'pass'
-error: report.txt already exists — pass --force to overwrite
-```
-
-A mistyped `-o` used to destroy whatever was at that path. For a tool whose whole promise is
-that your data survives, that was the worst defect it had.
-
-**Passwords no longer have to sit in shell history.**
+**The console became a pipe citizen.** `open --stdout` writes the plaintext to stdout and the
+summary to stderr; `--quiet` drops the summary; `--json` emits one object on one line for
+`seal`, `open` and `verify`.
 
 ```bash
-pass show ksv | ksv open vault.ksv -o restored.db -p -
-ksv seal docs.tar -o docs.ksv --password-file /run/secrets/ksv
+ksv open archive.ksv --stdout -p - < /run/secrets/ksv | tar -x -C /restore
 ```
 
-**It can be scripted.** `ksv inspect --json` emits one line, and exit codes separate the
-failure kinds:
+**`ksv completion bash|zsh|fish|powershell`** prints a completion script (all four are compiled
+into the binary), **`ksv export-icon`** writes the window icon as a PNG with a hand-written
+encoder, and **`ksv --selftest`** seals, armours, opens and re-opens a damaged container in
+memory — the one check that proves a binary *starts* on a given machine. CI now runs it against
+the packaged binary on every platform.
 
-| Exit | Meaning |
-|---|---|
-| `0` | success |
-| `1` | I/O error, corrupt container, output file exists |
-| `2` | bad usage |
-| `3` | wrong password |
-| `4` | not enough shards — the data is lost |
-
-```bash
-if ! ksv inspect backup.ksv --json | jq -e '.status == "openable"' > /dev/null; then
-  echo "backup needs attention"
-fi
-```
-
-**The declared minimum Rust version was wrong.** `rust-version` said 1.73 — wrong twice:
-`Cargo.lock` uses lockfile format v4 (needs 1.78), and `zeroize 1.9` needs edition-2024 support
-in Cargo (1.85). It is now **1.88**, verified by building and running the whole test suite on
-1.88.0, which CI repeats on every push.
-
-**A known advisory left the build.** `cargo audit` flagged `RUSTSEC-2026-0620` in
-`curve25519-dalek` 4.1.4 (arithmetic bug in its AVX-512 backend). That backend never gets
-compiled into these binaries — they are built on stable, and the crate is used only to verify
-signatures, so the worst case was a valid signature read as invalid. It is fixed anyway rather
-than waived: `ed25519-dalek` 3.0, `curve25519-dalek` 5.1.1, `sha2` 0.11, `cargo audit` clean.
-The container format did not move, and files sealed with beta.1 still open with beta.2.
+**Outputs are written atomically.** Every file `ksv` writes goes to a sibling temporary file,
+is flushed with `fsync`, and is renamed into place; the directory entry is flushed too. A kill,
+a full disk or a power cut now leaves either the previous file or the complete new one — never
+a truncated file that looks like a success.
 
 ## What is in this release
 
 | Platform | Archive |
 |---|---|
-| Linux x86_64 (static musl, any distro) | `ksv-0.1.0-beta.2-x86_64-unknown-linux-musl.tar.gz` |
-| Linux aarch64 (static musl) | `ksv-0.1.0-beta.2-aarch64-unknown-linux-musl.tar.gz` |
-| macOS Apple Silicon | `ksv-0.1.0-beta.2-aarch64-apple-darwin.tar.gz` |
-| macOS Intel | `ksv-0.1.0-beta.2-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `ksv-0.1.0-beta.2-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 (static musl, any distro) | `ksv-0.1.0-beta.3-x86_64-unknown-linux-musl.tar.gz` |
+| Linux aarch64 (static musl) | `ksv-0.1.0-beta.3-aarch64-unknown-linux-musl.tar.gz` |
+| macOS Apple Silicon | `ksv-0.1.0-beta.3-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `ksv-0.1.0-beta.3-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `ksv-0.1.0-beta.3-x86_64-pc-windows-msvc.zip` |
 
-Every archive contains the `ksv` binary, `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.md`.
-`SHA256SUMS` covers all archives.
+Every archive contains the `ksv` binary, `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.md`; on
+everything but Windows it also carries a man page (`ksv.1`) and a desktop entry. The window is
+attached separately as `ksv-gui-*`. `SHA256SUMS` covers all of it, and `SHA256SUMS.sig` is the
+Ed25519 signature over those checksums.
 
 ## Verify the download
 
@@ -96,40 +84,51 @@ brand-new unsigned Rust binary occasionally trips one or two heuristic engines; 
 is whether the report shows a consistent result across vendors, not whether the count is
 exactly zero.
 
+Windows SmartScreen and macOS Gatekeeper will both complain that the publisher is unknown: the
+release is signed with Ed25519 over the checksums, which `ksv` verifies, but it is not
+code-signed for those operating systems. The FAQ explains what that means and what to check
+instead.
+
 ## Try it in one minute
 
 ```bash
-tar xzf ksv-0.1.0-beta.2-x86_64-unknown-linux-musl.tar.gz
-cd ksv-0.1.0-beta.2-x86_64-unknown-linux-musl
+tar xzf ksv-0.1.0-beta.3-x86_64-unknown-linux-musl.tar.gz
+cd ksv-0.1.0-beta.3-x86_64-unknown-linux-musl
 
+./ksv --selftest                                          # does this binary work here?
 head -c 2000000 /dev/urandom > secret.db
 ./ksv seal secret.db -o vault.ksv -p 'pass' --k 8 --parity 3
 ./ksv shred vault.ksv -o damaged.ksv --count 3 --seed 7   # destroy 3 of 11 shards
 ./ksv inspect damaged.ksv --json                          # status: openable
-./ksv open damaged.ksv -o restored.db -p 'pass'           # byte-identical
+./ksv verify damaged.ksv -p 'pass'                        # openable? nothing written
+./ksv open damaged.ksv --stdout -p 'pass' | sha256sum     # byte-identical, through a pipe
 ./ksv repair damaged.ksv -o healed.ksv                    # no password needed
 ```
 
-## Hardening in this release
+## What four passes of bug hunting found
 
-The container format is untouched, but the code paths around it were reviewed:
+The format did not move, but the code around it was attacked: 300 argument combinations, 600
+mutated containers, and a list of the ways a file gets lost. The ones that mattered:
 
-- **A forged marker no longer aborts the process.** Markers are CRC-protected bytes, not
-  authenticated ones, so an attacker can claim any geometry. A claimed `n` above the
-  Reed–Solomon limit used to reach an `assert!` inside the codec and kill the process. It is
-  now rejected as `container is corrupt`, and a regression test forges exactly that file.
-- **Length arithmetic from the marker is checked**, so a container claiming a 2^64-byte
-  plaintext returns an error instead of overflowing a size computation.
-- **Output files are created atomically** (`create_new`), not check-then-write, so a file or
-  symlink appearing between the check and the write cannot be clobbered.
-- **Output files are written `0600`** on Unix: plaintext from `open` is no longer readable by
-  other users just because the umask was permissive.
-- **The output is flushed with `fsync` before success is reported.**
-- **The password is zeroized** after use, like the keys already were.
+- **`inspect` claimed a lost container was fine.** The report said `openable` for a container
+  whose every shard was destroyed; it now says `lost` and exits `4`, the same code `open` gives.
+- **`-o /dev/null` failed.** `chmod` returns EPERM and `fsync` EINVAL on a device; both are now
+  applied to regular files only, so "check this container without leaving plaintext" works.
+- **A KDF request from a hostile marker** is refused with an exact message instead of being run
+  until memory runs out: `m` ≤ 65536 KiB, `t` ≤ 16, `p` ≤ 16.
+- **Overwriting through a symlink** is refused; outputs are created with `create_new` and
+  written `0600`.
+- **The self-update version comparison** treated a build newer than the latest release as a
+  downgrade. It now compares the way the tags are written: numbers first, then pre-release.
+
+Two more were found in this pass and are worth naming because they were invisible: `verify`'s
+JSON report had an empty `missing` field, and every output write was non-atomic.
 
 ## Checking this release yourself
 
-Three checks, none of which requires trusting the maintainer:
+Three checks, none of which requires trusting the maintainer. The first two are the ones that
+prove the file; the third proves the source builds, and its hash matches only when built in the
+same environment as the release (see `docs/Building-from-Source.md`):
 
 ```bash
 # 1. the checksum list is signed with a key whose public half is in the repository
@@ -137,23 +136,27 @@ openssl pkeyutl -verify -pubin -inkey signing-key.pub.pem -rawin \
   -in SHA256SUMS -sigfile SHA256SUMS.sig        # Signature Verified Successfully
 
 # 2. GitHub recorded which workflow and commit produced these files
-gh attestation verify ksv-0.1.0-beta.2-x86_64-unknown-linux-musl.tar.gz --repo keelspar/vault
+gh attestation verify ksv-0.1.0-beta.3-x86_64-unknown-linux-musl.tar.gz --repo keelspar/vault
 
-# 3. the same compiler and the same source produce the same bytes
-cargo +1.88.0 build --release --locked && sha256sum target/release/ksv
+# 3. the source builds with the pinned compiler
+cargo +1.88.0 build --release --locked --target x86_64-unknown-linux-musl
 ```
 
 Key fingerprint: `929cc6fd784c9b09239eb3232bd9691a4d81e808b37f8501575e41380124bc37`.
 
-The test suite grew from 25 to 49: 18 unit tests, 19 integration tests, 6 property tests over
-GF(256) and Reed–Solomon, and 6 known-answer tests against a frozen container in
-`tests/vectors/`. Fuzzing runs nightly — the marker target does roughly 12 million parses a
-minute, and it found the marker-geometry issue that this release fixes.
+The suite is now **110 tests**: 59 unit, 33 integration (including a damaged container for every
+exit code), 6 property tests over GF(256) and Reed–Solomon, 6 known-answer tests against a
+frozen container, and 5 that compare the codec with a second Reed–Solomon implementation
+written independently in the test file. Fuzzing runs nightly. A separate QA script drives the
+built binary through 17 live scenarios, and 12 regressions pin the bugs found in earlier passes.
 
 ## Known limitations
 
 - **Not audited.** Never the only copy of data you cannot afford to lose.
-- The whole file is read into memory; streaming for multi-gigabyte files lands in 0.2.
+- The window has no repair, no inspect and no worker thread: a large file freezes it for a
+  moment. Everything surgical stays on the console.
+- The whole file is read into memory (peak about 6x its size); streaming for multi-gigabyte
+  files is 0.2.
 - All shards live in one container file; splitting them across disks is 0.2.
 - No post-quantum key wrap yet — the marker reserves 44 bytes for ML-KEM.
 - Decoding is the performance hotspot (O(k²) GF work per byte); 0.2 targets 300+ MB/s.

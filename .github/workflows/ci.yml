@@ -35,6 +35,12 @@ jobs:
       - name: Test
         run: cargo test --release --locked
 
+      # `--selftest` seals, armours, opens and re-opens a damaged container in
+      # memory. It proves the binary starts on this runner at all, which no unit
+      # test can: tests link the library, not the shipped executable.
+      - name: Self-test the CLI
+        run: cargo run --release --locked --bin ksv -- --selftest
+
       - name: Smoke test the CLI
         shell: bash
         run: |
@@ -71,6 +77,45 @@ jobs:
 
       - name: clippy
         run: cargo clippy --all-targets --release -- -D warnings
+
+      # The window pulls a large UI tree; it gets the same lints as the console.
+      - name: clippy (window)
+        run: cargo clippy --all-targets --release --features gui -- -D warnings
+
+  gui:
+    name: gui (ubuntu, windows, macos)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # Building is the test: the window has no headless mode to run, but a
+      # broken API or a missing feature set shows up here instead of at release.
+      # eframe/winit link against these on Linux; they are present on most images
+      # but not guaranteed, and a missing one fails the build, not the runtime.
+      - name: Window build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - name: Build the window
+        run: cargo build --release --features gui --locked
+      - name: Test with the window compiled in
+        run: cargo test --release --features gui --locked
+      # `--bin` is not optional: once the `gui` feature is on, the package has two
+      # binaries and `cargo run` refuses to guess ("could not determine which
+      # binary to run"), which would fail this job on all three systems.
+      - name: Self-test the window binary
+        run: cargo run --release --features gui --locked --bin ksv-gui -- --selftest
 
   audit:
     name: audit

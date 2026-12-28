@@ -1,0 +1,5 @@
+# Cargo 1.84+ can pick dependency versions that fit `rust-version` instead of
+# the newest ones. Without this, resolving the optional GUI tree pulls crates
+# that need a newer compiler and the build fails on the declared minimum.
+[resolver]
+incompatible-rust-versions = "fallback"

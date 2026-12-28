@@ -1,0 +1,21 @@
+# `winget install Keelspar.Ksv` after this manifest is in the winget-pkgs repo.
+# After a release, replace <sha256> with the line for the Windows asset in
+# SHA256SUMS. The archive holds one top-level directory, hence NestedInstallerFiles.
+PackageIdentifier: Keelspar.Ksv
+PackageVersion: 0.1.0-beta.3
+PackageName: Keelspar Vault
+Publisher: Keelspar
+License: Apache-2.0
+ShortDescription: Encrypted container that survives losing shards
+PackageUrl: https://github.com/keelspar/vault
+Installers:
+  - Architecture: x64
+    InstallerType: zip
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: ksv-0.1.0-beta.3-x86_64-pc-windows-msvc\ksv.exe
+        PortableCommandAlias: ksv
+    InstallerUrl: https://github.com/keelspar/vault/releases/download/v0.1.0-beta.3/ksv-0.1.0-beta.3-x86_64-pc-windows-msvc.zip
+    InstallerSha256: <sha256>
+ManifestType: singleton
+ManifestVersion: 1.6.0

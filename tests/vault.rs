@@ -484,15 +484,20 @@ fn forged_geometry_is_rejected_not_panicked_on() {
     assert!(open(&all_bad, b"pw").is_err());
     assert!(repair(&all_bad).is_err());
 
-    // plaintext length that would overflow size arithmetic
+    // A plaintext length that would overflow size arithmetic. The forged marker
+    // now disagrees with the other five about which container this is, so it is
+    // set aside as foreign and the honest shards still open — the point of the
+    // check is that nothing panics and nothing wrapped.
     let mut huge = m.clone();
     huge.plaintext_len = u64::MAX;
     let mut bad = c.clone();
     bad[8..8 + 128].copy_from_slice(&huge.to_bytes());
-    assert!(
-        open(&bad, b"pw").is_err(),
-        "u64::MAX length must not panic or wrap"
-    );
+    match open(&bad, b"pw") {
+        Ok(got) => assert_eq!(got, plain, "u64::MAX length leaked into the plaintext"),
+        Err(e) => panic!("одна подделанная длина не должна ломать остальные шарды: {e:?}"),
+    }
+    let r = inspect(&bad).expect("inspect");
+    assert_eq!(r.foreign_shards, 1, "forged shard must count as foreign");
 
     // k larger than n: also impossible, also only costs that one shard.
     let mut inverted = m;
@@ -530,4 +535,633 @@ fn cli_writes_plaintext_with_owner_only_permissions() {
     );
     let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600, "plaintext mode was {:o}", mode);
+}
+
+#[test]
+fn a_container_that_lost_every_shard_is_reported_as_data_loss() {
+    // The file still carries the KSV1 container fingerprint, so it is
+    // recognisably a container and not random bytes; the difference decides the
+    // exit code a script sees.
+    let mut blob = Vec::new();
+    blob.extend_from_slice(&ksv::format::FP);
+    blob.extend_from_slice(&[0u8; 4096]);
+    match ksv::open(&blob, b"pw") {
+        Err(ksv::Error::DataLost) => {}
+        other => panic!("ожидалось DataLost, получено {other:?}"),
+    }
+
+    // And plain garbage is still just garbage — including text that merely
+    // mentions the format, which used to be mistaken for a destroyed container
+    // because the check looked for the four bytes "KSV1" anywhere in the file.
+    for garbage in [
+        vec![0x41u8; 4096],
+        b"See KSV1-Format.md for the marker layout.\n".to_vec(),
+    ] {
+        match ksv::open(&garbage, b"pw") {
+            Err(ksv::Error::NoShards) => {}
+            other => panic!("ожидалось NoShards, получено {other:?}"),
+        }
+    }
+}
+
+/// A shard of *another* container glued to the front of a file used to claim
+/// slot 0, make `inspect` call the container healthy and make `open` fail with
+/// "authentication failed" — the reader believed the first marker it met. The
+/// container is now identified by what most of its shards agree on.
+#[test]
+fn a_foreign_shard_at_the_front_does_not_poison_the_container() {
+    let pw = b"pw";
+    let pt = payload(4_000);
+    let mine = seal(&pt, pw, &opts(4, 2)).unwrap();
+    let other = seal(b"another container entirely", pw, &opts(4, 2)).unwrap();
+
+    let shard_len = Marker::from_bytes(&other[8..8 + MARKER_LEN])
+        .expect("marker")
+        .shard_len as usize;
+    let record = MARKER_LEN + shard_len + 4;
+    let mut mixed = other[8..8 + record].to_vec(); // one foreign shard, no FP
+    mixed.extend_from_slice(&mine);
+
+    assert_eq!(open(&mixed, pw).expect("honest shards still open"), pt);
+    let r = inspect(&mixed).expect("inspect");
+    assert_eq!(r.foreign_shards, 1, "the stray shard must be counted");
+    assert_eq!(r.present.len(), 6, "and must not take a slot of its own");
+    assert_eq!(repair(&mixed).expect("repair").len(), mine.len());
+}
+
+/// A marker is unauthenticated, so its Argon2 parameters are attacker-chosen.
+/// Asking for 2 GiB made `open` abort on a failed allocation; asking for many
+/// passes made it burn minutes of CPU. Both are refused before Argon2 runs.
+#[test]
+fn absurd_kdf_parameters_are_refused_before_argon2_runs() {
+    let c = seal(&payload(2_000), b"pw", &opts(4, 2)).unwrap();
+    let m = Marker::from_bytes(&c[8..8 + MARKER_LEN]).expect("marker");
+
+    for (m_cost, t_cost, p_cost) in [
+        (2_000_000u32, 1u32, 1u32),
+        (19_456, 100_000, 1),
+        (19_456, 2, 999),
+    ] {
+        let mut bad = c.clone();
+        for i in 0..6usize {
+            let off = 8 + i * (MARKER_LEN + m.shard_len as usize + 4);
+            // Patch each shard's own marker: rewriting the first marker over
+            // all six would make every shard claim index 0, which is a shard
+            // problem rather than a KDF one.
+            let mut forged = Marker::from_bytes(&bad[off..off + MARKER_LEN]).expect("marker");
+            forged.kdf_m = m_cost;
+            forged.kdf_t = t_cost;
+            forged.kdf_p = p_cost;
+            bad[off..off + MARKER_LEN].copy_from_slice(&forged.to_bytes());
+        }
+        assert_eq!(
+            inspect(&bad).expect("inspect").present.len(),
+            6,
+            "forged markers must stay valid"
+        );
+        let started = std::time::Instant::now();
+        match open(&bad, b"pw") {
+            Err(ksv::Error::KdfLimits { .. }) => {}
+            other => panic!("m={m_cost} t={t_cost} p={p_cost}: ожидался отказ, получено {other:?}"),
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "отказ должен быть мгновенным, без запуска Argon2"
+        );
+    }
+
+    // And sealing with such parameters is refused too: a container nobody can
+    // open is worse than an error at seal time.
+    let silly = SealOptions {
+        k: 4,
+        parity: 2,
+        kdf: Kdf {
+            m_cost: 2_000_000,
+            t_cost: 2,
+            p_cost: 1,
+        },
+    };
+    assert!(seal(b"x", b"pw", &silly).is_err());
+}
+
+/// `-o` pointing at the input destroyed the only copy of the ciphertext and
+/// exited 0. `--force` is for replacing an unrelated file, not the source.
+#[test]
+fn cli_refuses_to_write_over_its_own_input() {
+    let dir = scratch("inplace");
+    let c = make_container(&dir, 4, 2);
+
+    for (args, what) in [
+        (
+            vec!["open", c.to_str().unwrap(), "-o", c.to_str().unwrap()],
+            "open",
+        ),
+        (
+            vec!["repair", c.to_str().unwrap(), "-o", c.to_str().unwrap()],
+            "repair",
+        ),
+        (
+            vec!["shred", c.to_str().unwrap(), "-o", c.to_str().unwrap()],
+            "shred",
+        ),
+    ] {
+        let out = Command::new(ksv())
+            .args(&args)
+            .args(["-p", "pass", "--force"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{what}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("is the input file"),
+            "{what}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    // The container is untouched and still opens.
+    let out = dir.join("still-there.bin");
+    let st = Command::new(ksv())
+        .args(["open"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&out)
+        .args(["-p", "pass"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+}
+
+/// `ksv seal a.txt b.txt -o out.ksv` sealed only the first file and said
+/// nothing; `-p ""` sealed against an empty password; `-p` and
+/// `--password-file` together silently picked one.
+#[test]
+fn cli_rejects_arguments_that_would_do_something_else_than_asked() {
+    let dir = scratch("args");
+    let a = dir.join("a.txt");
+    let b = dir.join("b.txt");
+    std::fs::write(&a, b"one").unwrap();
+    std::fs::write(&b, b"two").unwrap();
+    let out = dir.join("out.ksv");
+    let pwl = dir.join("pw.txt");
+    std::fs::write(&pwl, "fromfile\n").unwrap();
+
+    let cases: Vec<(Vec<String>, &str)> = vec![
+        (
+            vec![
+                "seal".into(),
+                a.to_str().unwrap().into(),
+                b.to_str().unwrap().into(),
+                "-o".into(),
+                out.to_str().unwrap().into(),
+                "-p".into(),
+                "pw".into(),
+            ],
+            "expected one input path",
+        ),
+        (
+            vec![
+                "seal".into(),
+                a.to_str().unwrap().into(),
+                "-o".into(),
+                out.to_str().unwrap().into(),
+                "-p".into(),
+                String::new(),
+            ],
+            "empty password",
+        ),
+        (
+            vec![
+                "seal".into(),
+                a.to_str().unwrap().into(),
+                "-o".into(),
+                out.to_str().unwrap().into(),
+                "-p".into(),
+                "pw".into(),
+                "--password-file".into(),
+                pwl.to_str().unwrap().into(),
+            ],
+            "not both",
+        ),
+    ];
+    for (args, want) in cases {
+        let r = Command::new(ksv()).args(&args).output().unwrap();
+        let err = String::from_utf8_lossy(&r.stderr).to_string();
+        assert_eq!(r.status.code(), Some(2), "{args:?} -> {err}");
+        assert!(err.contains(want), "{args:?} -> {err}");
+        assert!(!out.exists(), "nothing may be written: {args:?}");
+    }
+}
+
+/// A value that looks like an option is a value: `-o -draft.ksv` and
+/// `-p -secret` have to work, and an unknown option must still be an error.
+#[test]
+fn cli_reads_values_that_start_with_a_dash() {
+    let dir = scratch("dash");
+    let a = dir.join("a.txt");
+    std::fs::write(&a, b"dashes").unwrap();
+    let out = dir.join("-draft.ksv");
+
+    let st = Command::new(ksv())
+        .args(["seal"])
+        .arg(&a)
+        .arg("-o")
+        .arg(&out)
+        .args(["-p", "-secret"])
+        .arg("--fast-kdf")
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    let plain = dir.join("back.txt");
+    let st = Command::new(ksv())
+        .args(["open"])
+        .arg(&out)
+        .arg("-o")
+        .arg(&plain)
+        .args(["-p", "-secret"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    assert_eq!(std::fs::read(&plain).unwrap(), b"dashes");
+
+    // A typo is still a typo.
+    let st = Command::new(ksv())
+        .args(["seal"])
+        .arg(&a)
+        .arg("-o")
+        .arg(dir.join("x.ksv"))
+        .args(["-p", "pw", "--pariy", "3"])
+        .output()
+        .unwrap();
+    assert_eq!(st.status.code(), Some(2));
+}
+
+/// `shred --count 999999` on a 10-shard container printed "shredded 999999
+/// shard(s)"; `--count 0` and shredding a file that is not a container both
+/// reported success while destroying nothing.
+#[test]
+fn cli_shred_reports_what_it_really_destroyed() {
+    let dir = scratch("shredcount");
+    let c = make_container(&dir, 4, 2);
+    let out = dir.join("damaged.ksv");
+
+    let st = Command::new(ksv())
+        .args(["shred"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&out)
+        .args(["--count", "999999"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    let said = String::from_utf8_lossy(&st.stdout).to_string();
+    assert!(said.contains("shredded 6 of 6 shard(s)"), "{said}");
+
+    let st = Command::new(ksv())
+        .args(["shred"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&out)
+        .args(["--count", "0", "--force"])
+        .output()
+        .unwrap();
+    assert_eq!(st.status.code(), Some(2), "count 0 must be a usage error");
+
+    let notacontainer = dir.join("random.bin");
+    std::fs::write(&notacontainer, b"no shards here").unwrap();
+    let st = Command::new(ksv())
+        .args(["shred"])
+        .arg(&notacontainer)
+        .arg("-o")
+        .arg(&out)
+        .arg("--force")
+        .output()
+        .unwrap();
+    assert_eq!(
+        st.status.code(),
+        Some(1),
+        "shredding a non-container is an error, not a no-op reported as success"
+    );
+}
+
+/// `inspect` used to print "LOST — not enough shards" and exit 0, so a script
+/// had to parse prose to tell a readable report from data loss.
+#[test]
+fn cli_inspect_exits_four_when_the_data_is_gone() {
+    let dir = scratch("inspectcode");
+    let c = make_container(&dir, 4, 1);
+    let damaged = dir.join("lost.ksv");
+    let st = Command::new(ksv())
+        .args(["shred"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&damaged)
+        .args(["--count", "2"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+
+    for extra in [None, Some("--json")] {
+        let mut cmd = Command::new(ksv());
+        cmd.arg("inspect").arg(&damaged);
+        if let Some(e) = extra {
+            cmd.arg(e);
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "inspect {extra:?} should say the data is lost: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(!out.stdout.is_empty(), "the report must still be printed");
+        assert!(
+            out.stderr.is_empty(),
+            "the report already said it: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // A healthy container is a success, not an error.
+    let out = Command::new(ksv()).arg("inspect").arg(&c).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+}
+
+/// `-o /dev/null` is a check, not an overwrite: it must work without `--force`
+/// and must not try to chmod or fsync a device.
+#[cfg(unix)]
+#[test]
+fn cli_can_write_to_dev_null() {
+    let dir = scratch("devnull");
+    let c = make_container(&dir, 4, 1);
+    let st = Command::new(ksv())
+        .args(["open"])
+        .arg(&c)
+        .arg("-o")
+        .arg("/dev/null")
+        .args(["-p", "pass"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+
+    let st = Command::new(ksv())
+        .arg("seal")
+        .arg(dir.join("secret.db"))
+        .arg("-o")
+        .arg("/dev/null")
+        .args(["-p", "pass", "--fast-kdf"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+}
+
+/// `verify` answers "is my backup still good?" and must not answer it by
+/// leaving a decrypted copy behind.
+#[test]
+fn cli_verify_writes_nothing_and_reports_the_three_outcomes() {
+    let dir = scratch("verify");
+    let c = make_container(&dir, 4, 1);
+    let before = std::fs::read_dir(&dir).unwrap().count();
+
+    let out = Command::new(ksv())
+        .args(["verify"])
+        .arg(&c)
+        .args(["-p", "pass"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("ok"), "{said}");
+    assert!(said.contains("nothing written"), "{said}");
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        before,
+        "verify must not create files"
+    );
+
+    // Wrong password is exit 3, not a generic failure.
+    let out = Command::new(ksv())
+        .args(["verify"])
+        .arg(&c)
+        .args(["-p", "wrong"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+
+    // A container beyond repair is exit 4.
+    let lost = dir.join("lost.ksv");
+    let st = Command::new(ksv())
+        .args(["shred"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&lost)
+        .args(["--count", "2"])
+        .output()
+        .unwrap();
+    assert!(st.status.success());
+    let out = Command::new(ksv())
+        .args(["verify"])
+        .arg(&lost)
+        .args(["-p", "pass"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4));
+}
+
+/// `open --stdout` must emit exactly the file it would have written.
+#[test]
+fn cli_open_stdout_is_the_same_bytes_as_the_file() {
+    let dir = scratch("stdout");
+    let c = make_container(&dir, 4, 1);
+    let out = dir.join("plain.bin");
+
+    let piped = Command::new(ksv())
+        .args(["open"])
+        .arg(&c)
+        .args(["--stdout", "-p", "pass", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(
+        piped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&piped.stderr)
+    );
+    assert!(piped.stderr.is_empty(), "--quiet must keep stderr clean");
+
+    let st = Command::new(ksv())
+        .args(["open"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&out)
+        .args(["-p", "pass"])
+        .output()
+        .unwrap();
+    assert!(st.status.success());
+    assert_eq!(piped.stdout, std::fs::read(&out).unwrap());
+
+    // The two ways of naming an output cannot be combined.
+    let both = Command::new(ksv())
+        .args(["open"])
+        .arg(&c)
+        .args(["-o", "x.bin", "--stdout", "-p", "pass"])
+        .output()
+        .unwrap();
+    assert_eq!(both.status.code(), Some(2));
+}
+
+/// A failed write must leave the previous file exactly as it was and no
+/// temporary file behind: the output is either complete or untouched.
+#[cfg(unix)]
+#[test]
+fn cli_writes_outputs_atomically() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = scratch("atomic");
+    let c = make_container(&dir, 4, 1);
+    let plain = dir.join("secret.db");
+
+    let out = dir.join("atom.bin");
+    let st = Command::new(ksv())
+        .args(["open"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&out)
+        .args(["-p", "pass"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&plain).unwrap());
+    assert!(
+        !std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().contains(".tmp-")),
+        "a temporary file was left behind"
+    );
+
+    // A directory we cannot write into: the target keeps its old content.
+    let sealed = dir.join("locked");
+    std::fs::create_dir_all(&sealed).unwrap();
+    let target = sealed.join("keep.bin");
+    std::fs::write(&target, b"precious").unwrap();
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let st = Command::new(ksv())
+        .args(["open"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&target)
+        .args(["-p", "pass", "--force"])
+        .output()
+        .unwrap();
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        !st.status.success(),
+        "writing into a read-only directory must fail"
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"precious");
+}
+
+/// Paths people actually have: spaces, an emoji, a dash at the front, and one
+/// long enough to be awkward on Windows.
+#[test]
+fn odd_file_names_survive_a_round_trip() {
+    let dir = scratch("names");
+    let plain = dir.join("secret.db");
+    std::fs::write(&plain, b"named payload").unwrap();
+
+    for name in [
+        "файл с пробелами.txt",
+        "выход 🔐.txt",
+        &"x".repeat(120),
+        "-leading-dash.txt",
+    ] {
+        let input = dir.join(name);
+        std::fs::write(&input, b"named payload").unwrap();
+        let container = dir.join(format!("{name}.ksv"));
+        let restored = dir.join(format!("{name}.back"));
+
+        let st = Command::new(ksv())
+            .arg("seal")
+            .arg(&input)
+            .arg("-o")
+            .arg(&container)
+            .args(["-p", "pass", "--fast-kdf"])
+            .output()
+            .unwrap();
+        assert!(
+            st.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&st.stderr)
+        );
+
+        let st = Command::new(ksv())
+            .arg("open")
+            .arg(&container)
+            .arg("-o")
+            .arg(&restored)
+            .args(["-p", "pass"])
+            .output()
+            .unwrap();
+        assert!(
+            st.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&st.stderr)
+        );
+        assert_eq!(
+            std::fs::read(&restored).unwrap(),
+            b"named payload",
+            "{name}"
+        );
+    }
+}
+
+/// Repairing an already repaired container must change nothing: a second run
+/// that shuffled the bytes would mean the first one was not canonical.
+#[test]
+fn repair_is_idempotent() {
+    let c = seal(&payload(20_000), b"pw", &opts(4, 2)).unwrap();
+    let damaged = shred(&c, 2, 3);
+    let once = repair(&damaged).expect("first repair");
+    let twice = repair(&once).expect("second repair");
+    assert_eq!(once, twice, "repair must be a fixed point");
+    assert_eq!(open(&once, b"pw").unwrap(), payload(20_000));
 }

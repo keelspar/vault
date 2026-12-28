@@ -141,6 +141,9 @@ pub struct Outcome {
     pub sha256: Option<String>,
     pub installed_to: Option<PathBuf>,
     pub up_to_date: bool,
+    /// The running build is newer than the latest release: a development build,
+    /// or a release whose tag has not been published yet.
+    pub ahead: bool,
 }
 
 /// Verify a signed checksum list against the key compiled into this binary.
@@ -209,6 +212,90 @@ fn normalize_tag(tag: &str) -> String {
     tag.trim().trim_start_matches('v').to_string()
 }
 
+/// Order two versions well enough to answer one question: is this build newer
+/// than the release it is looking at?
+///
+/// No semver dependency for that. Dots separate numbers, a dash starts the
+/// pre-release, and a missing pre-release beats any pre-release — so a plain
+/// `0.1.0` is newer than `0.1.0-beta.3`, which is newer than `0.1.0-beta.2`.
+/// Runs of digits compare as numbers, runs of letters as text, which is right
+/// for the tags this project actually uses.
+fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+
+    fn parts(v: &str) -> (Vec<u64>, Option<&str>) {
+        let (core, pre) = match v.split_once('-') {
+            Some((c, p)) => (c, Some(p)),
+            None => (v, None),
+        };
+        let nums = core
+            .split('.')
+            .map(|s| s.parse::<u64>().unwrap_or(0))
+            .collect();
+        (nums, pre)
+    }
+
+    /// `beta.3` -> ["beta", "3"], so that `beta.10` sorts after `beta.9`.
+    fn runs(s: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        let mut digits = None;
+        for c in s.chars() {
+            let d = c.is_ascii_digit();
+            if digits.is_some() && Some(d) != digits && !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            digits = Some(d);
+            cur.push(c);
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+        out
+    }
+
+    fn cmp_pre(a: Option<&str>, b: Option<&str>) -> Ordering {
+        match (a, b) {
+            (None, None) => Ordering::Equal,
+            // A final release is newer than any pre-release of the same core.
+            (None, Some(_)) => Ordering::Greater,
+            (Some(_), None) => Ordering::Less,
+            (Some(x), Some(y)) => {
+                let (xs, ys) = (runs(x), runs(y));
+                for i in 0..xs.len().max(ys.len()) {
+                    let ord = match (xs.get(i), ys.get(i)) {
+                        (Some(p), Some(q)) => match (p.parse::<u64>(), q.parse::<u64>()) {
+                            (Ok(np), Ok(nq)) => np.cmp(&nq),
+                            _ => p.cmp(q),
+                        },
+                        (None, Some(_)) => Ordering::Less,
+                        (Some(_), None) => Ordering::Greater,
+                        (None, None) => Ordering::Equal,
+                    };
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
+                }
+                Ordering::Equal
+            }
+        }
+    }
+
+    let (an, ap) = parts(a);
+    let (bn, bp) = parts(b);
+    for i in 0..an.len().max(bn.len()) {
+        let ord = an
+            .get(i)
+            .copied()
+            .unwrap_or(0)
+            .cmp(&bn.get(i).copied().unwrap_or(0));
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    cmp_pre(ap, bp)
+}
+
 /// Run the update. `Ok(outcome.up_to_date)` is not an error: it is the answer.
 pub fn run(opts: &Options, fetch: &dyn Fetch) -> Result<Outcome, UpdateError> {
     run_with_key(RELEASE_KEY_HEX, opts, fetch)
@@ -227,7 +314,15 @@ fn run_with_key(key_hex: &str, opts: &Options, fetch: &dyn Fetch) -> Result<Outc
         sha256: None,
         installed_to: None,
         up_to_date: tag == current,
+        ahead: false,
     };
+    // Being ahead of the newest release is not an update to install: saying
+    // "0.1.0-beta.2 available" to a build of 0.1.0-beta.3 reads like a
+    // downgrade, and `--yes` would perform one.
+    if version_order(&tag, &current) == std::cmp::Ordering::Less {
+        outcome.ahead = true;
+        outcome.up_to_date = true;
+    }
     if opts.mode == Mode::Check || outcome.up_to_date {
         return Ok(outcome);
     }
@@ -412,6 +507,39 @@ mod tests {
     const FAKE_SUMS_SIG_HEX: &str =
         "8ec55cb986a7a62c0bb9d80b8454e2649a1a8940cd075ef6aa687be1b66cc690\
          ec302e8fc11d3af0be9ae85d55d5406ec94f1439a43387741402e8cb74ec690b";
+
+    #[test]
+    fn versions_are_ordered_the_way_tags_are_written() {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        assert_eq!(version_order("0.1.0-beta.2", "0.1.0-beta.3"), Less);
+        assert_eq!(version_order("0.1.0-beta.3", "0.1.0-beta.2"), Greater);
+        assert_eq!(version_order("0.1.0-beta.3", "0.1.0-beta.3"), Equal);
+        // beta.10 must not sort before beta.9
+        assert_eq!(version_order("0.1.0-beta.9", "0.1.0-beta.10"), Less);
+        // a final release beats its own pre-releases
+        assert_eq!(version_order("0.1.0", "0.1.0-beta.3"), Greater);
+        // and a bigger core beats any pre-release of a smaller one
+        assert_eq!(version_order("0.10.0", "0.9.9"), Greater);
+        assert_eq!(version_order("1.0.0", "0.99.99"), Greater);
+        // missing components count as zero
+        assert_eq!(version_order("0.1", "0.1.0"), Equal);
+    }
+
+    #[test]
+    fn a_build_newer_than_the_latest_release_is_not_a_downgrade() {
+        // The release API answers with an older tag than the running binary.
+        let m = mock_release(FAKE_BIN);
+        let opts = Options {
+            mode: Mode::Install,
+            tag: Some("v0.0.1".into()),
+            target: Some("x86_64-unknown-linux-musl".into()),
+            install_to: None,
+        };
+        let out = run_with_key(TEST_KEY_HEX, &opts, &m).expect("asking an old release");
+        assert!(out.ahead, "0.0.1 is older than the build under test");
+        assert!(out.up_to_date);
+        assert!(out.installed_to.is_none(), "nothing may be installed");
+    }
 
     fn unhex(s: &str) -> Vec<u8> {
         from_hex(&s.replace(['\n', ' '], "")).expect("hex")

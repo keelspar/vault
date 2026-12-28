@@ -93,18 +93,35 @@ A conforming reader does the following and nothing more:
 3. Require `shard_len > 0`, `1 <= k`, `k <= n <= 254`, `index < n`, and that
    `128 + shard_len + 4` bytes are actually present.
 4. Verify the shard CRC32. A shard that fails is treated as **absent**, never as data.
-5. Record the shard under its `index`; the first valid occurrence of an index wins, later
-   duplicates are ignored. Markers describing a different container are counted as
-   *foreign* and ignored.
-6. Continue scanning from the end of the accepted shard. Damaged bytes between shards are
+5. Decide **which** container the file holds: the group of markers that agree on salt, key
+   check value, geometry, `plaintext_len` and KDF parameters, and that has the most shards.
+   A single shard of a different container — glued to the front by hand, by `cat`, or by a
+   backup tool — is counted as *foreign* and ignored instead of taking the slot it claims.
+6. Record the surviving shards of that container under their `index`; the first valid
+   occurrence of an index wins, later duplicates are ignored.
+7. Continue scanning from the end of the accepted shard. Damaged bytes between shards are
    skipped one byte at a time.
-7. To decrypt: need at least `k` shards; Reed–Solomon decode to recover the `k` data chunks;
+8. To decrypt: need at least `k` shards; Reed–Solomon decode to recover the `k` data chunks;
    concatenate into `body`; derive the KEK from the password and the salt in any marker;
-   compare `key_id` (fail fast: `wrong password`); unwrap the DEK; decrypt exactly
+   refuse parameters outside the reader's limits (see §KDF limits); compare `key_id`
+   (fail fast: `wrong password`); unwrap the DEK; decrypt exactly
    `plaintext_len + 16` bytes of ciphertext with the AAD produced from the marker.
 
 A reader **must** treat any CRC or AEAD failure as an error, never as a warning. Half-trusted
 data is worse than no data.
+
+### KDF limits
+
+The Argon2id parameters live in the marker, which is protected by a CRC, not by a key — a
+crafted file can claim any `m_cost`, `t_cost` and `p_cost` it likes. A reader must therefore
+check them *before* running Argon2: this build accepts `m_cost <= 65536` KiB (64 MiB),
+`t_cost <= 16`, `p_cost <= 16` and refuses anything larger with a message. `seal` only ever
+writes 19 MiB / `t=2` (interactive) or 8 MiB / `t=1` (`--fast-kdf`), so the limits cost a real
+container nothing, and a marker asking for 2 GiB is a hostile or badly damaged file rather
+than a strong one. Without the check, one 1.5 KB file could make `open` allocate gigabytes or
+burn minutes of CPU. The limits are over three times the strongest profile `seal` writes, so
+they cost a real container nothing; a build that needs a stronger profile has to raise the
+constant in `src/vault.rs`.
 
 ## Erasure coding
 

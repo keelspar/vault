@@ -1,0 +1,22 @@
+# ksv completions for zsh — put this in a directory on $fpath as _ksv
+#compdef ksv
+_ksv() {
+    local -a commands
+    commands=(
+        'seal:encrypt a file into a KSV1 container'
+        'open:decrypt a container, armoured or binary'
+        'verify:check a container without writing plaintext'
+        'inspect:report geometry and damage, no password needed'
+        'repair:rebuild all shards from the survivors'
+        'shred:destroy shards on purpose, for testing recovery'
+        'self-update:the only command that uses the network'
+        'completion:print a completion script'
+        'export-icon:write the window icon as a PNG'
+    )
+    if (( CURRENT == 2 )); then
+        _describe 'command' commands
+        return
+    fi
+    _arguments         '(-o --out)'{-o,--out}'[output file]:file:_files'         '(-p --password)'{-p,--password}'[password, or - for stdin]:password:'         '--password-file[read the password from a file]:file:_files'         '--k[data shards]:n:' '--parity[parity shards]:m:'         '--fast-kdf[cheap Argon2id, tests only]'         '--force[overwrite an existing output file]'         '--armor[write paste-safe text instead of binary]'         '--json[machine-readable output]'         '--stdout[write the plaintext to stdout]'         '--quiet[no summary]'         '*:file:_files'
+}
+_ksv "$@"

@@ -24,11 +24,22 @@ const BODY_HEADER: usize = WRAP_NONCE_LEN + WRAPPED_DEK_LEN + WRAP_NONCE_LEN; //
 pub enum Error {
     BadParam(&'static str),
     NoShards,
-    NotEnoughShards { present: usize, need: usize },
+    /// The bytes were a KSV1 container once, and no shard of it survives.
+    DataLost,
+    NotEnoughShards {
+        present: usize,
+        need: usize,
+    },
     WrongPassword,
     GeometryMismatch,
     Corrupt,
     Kdf(String),
+    /// The container asks for Argon2 parameters this build will not run.
+    KdfLimits {
+        m_cost: u32,
+        t_cost: u32,
+        p_cost: u32,
+    },
     Aead,
 }
 
@@ -37,6 +48,10 @@ impl fmt::Display for Error {
         match self {
             Error::BadParam(s) => write!(f, "bad parameter: {s}"),
             Error::NoShards => write!(f, "no valid KSV1 shards found in the file"),
+            Error::DataLost => write!(
+                f,
+                "this is a KSV1 container and none of its shards survive — data is lost"
+            ),
             Error::NotEnoughShards { present, need } => {
                 write!(
                     f,
@@ -47,6 +62,17 @@ impl fmt::Display for Error {
             Error::GeometryMismatch => write!(f, "shards from different containers mixed together"),
             Error::Corrupt => write!(f, "container is corrupt or was tampered with"),
             Error::Kdf(s) => write!(f, "key derivation failed: {s}"),
+            Error::KdfLimits {
+                m_cost,
+                t_cost,
+                p_cost,
+            } => write!(
+                f,
+                "this container asks for Argon2 parameters this build refuses \
+                 (m={m_cost} KiB, t={t_cost}, p={p_cost}; this build allows \
+                 m<={MAX_KDF_M} KiB, t<={MAX_KDF_T}, p<={MAX_KDF_P}) — a container sealed by ksv \
+                 never asks for more, so this file is damaged or hostile"
+            ),
             Error::Aead => write!(f, "authentication failed: wrong key or modified data"),
         }
     }
@@ -128,7 +154,38 @@ impl Report {
     }
 }
 
+/// Upper bounds for Argon2 parameters read out of a container.
+///
+/// The marker is unauthenticated at this point, so `m_cost` and `t_cost` are
+/// attacker-chosen: a marker claiming `m_cost = 2_000_000` made `open` ask for
+/// 2 GiB and abort the process when the allocation failed, and a large
+/// `t_cost` turned one `open` into minutes of CPU. Neither is a real
+/// container — `seal` only ever writes the interactive or the fast profile —
+/// so anything above these limits is refused with a message instead of being
+/// attempted.
+///
+/// 64 MiB / 16 passes / 16 lanes is over three times the strongest profile
+/// `seal` writes (19 MiB, 2 passes), so an honest container is nowhere near the
+/// limit, while a 1.5 KB file cannot ask for a gigabyte: a first draft of this
+/// check allowed 1 GiB, and 1 GiB was still enough to get the process killed by
+/// the OOM killer in a 2 GB container during mutation testing.
+const MAX_KDF_M: u32 = 65_536; // KiB, 64 MiB
+const MAX_KDF_T: u32 = 16;
+const MAX_KDF_P: u32 = 16;
+
+fn check_kdf(kdf: Kdf) -> Result<(), Error> {
+    if kdf.m_cost > MAX_KDF_M || kdf.t_cost > MAX_KDF_T || kdf.p_cost > MAX_KDF_P {
+        return Err(Error::KdfLimits {
+            m_cost: kdf.m_cost,
+            t_cost: kdf.t_cost,
+            p_cost: kdf.p_cost,
+        });
+    }
+    Ok(())
+}
+
 fn derive_kek(password: &[u8], salt: &[u8; 16], kdf: Kdf) -> Result<Zeroizing<[u8; 32]>, Error> {
+    check_kdf(kdf)?;
     let params = Params::new(kdf.m_cost, kdf.t_cost, kdf.p_cost, Some(32))
         .map_err(|e| Error::Kdf(e.to_string()))?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
@@ -177,6 +234,9 @@ pub fn seal(plain: &[u8], password: &[u8], opt: &SealOptions) -> Result<Vec<u8>,
     if n > 254 {
         return Err(Error::BadParam("k + parity must be <= 254"));
     }
+    // A container sealed with parameters `open` refuses would be a container
+    // nobody can open, so the limits apply on the way in as well.
+    check_kdf(opt.kdf)?;
 
     let mut salt = [0u8; 16];
     OsRng.fill_bytes(&mut salt);
@@ -253,11 +313,15 @@ pub fn seal(plain: &[u8], password: &[u8], opt: &SealOptions) -> Result<Vec<u8>,
 
 /// Every physically valid shard, found by scanning for the sync pattern —
 /// no reliance on the file being intact or in order.
-pub fn scan(buf: &[u8]) -> (Vec<Found>, Vec<Option<Vec<u8>>>) {
+///
+/// The same `index` may appear twice: a file can carry a shard of another
+/// container, or a repaired copy next to a stale one. Deciding which one is
+/// real is `load`'s job, because that decision needs the container identity
+/// in the markers, not just their position.
+pub fn scan(buf: &[u8]) -> Vec<Found> {
     let mut found = Vec::new();
-    let mut shards: Vec<Option<Vec<u8>>> = Vec::new();
     if buf.len() < MARKER_LEN + 4 {
-        return (found, shards);
+        return found;
     }
     let mut pos = 0usize;
     while pos + MARKER_LEN + 4 <= buf.len() {
@@ -290,32 +354,93 @@ pub fn scan(buf: &[u8]) -> (Vec<Found>, Vec<Option<Vec<u8>>>) {
             pos += 1;
             continue;
         }
-        let n = marker.n as usize;
-        if shards.len() < n {
-            shards.resize(n, None);
-        }
-        let idx = marker.index as usize;
-        if shards[idx].is_none() {
-            shards[idx] = Some(data.to_vec());
-            found.push(Found {
-                offset: pos,
-                marker,
-            });
-        }
+        found.push(Found {
+            offset: pos,
+            marker,
+        });
         pos = data_end + 4;
     }
-    (found, shards)
+    found
+}
+
+/// The bytes of a shard `scan` accepted, sliced straight out of the container.
+fn shard_bytes<'a>(buf: &'a [u8], f: &Found) -> &'a [u8] {
+    let start = f.offset + MARKER_LEN;
+    let end = start + f.marker.shard_len as usize;
+    &buf[start..end]
+}
+
+/// Fields that make two markers describe the same container. Geometry alone is
+/// not enough: two different containers are routinely sealed with the same
+/// `k`/`n`, and only salt, key check value and payload length tell them apart.
+fn same_container(a: &Marker, b: &Marker) -> bool {
+    a.salt == b.salt
+        && a.key_id == b.key_id
+        && a.k == b.k
+        && a.n == b.n
+        && a.shard_len == b.shard_len
+        && a.plaintext_len == b.plaintext_len
+        && a.kdf_m == b.kdf_m
+        && a.kdf_t == b.kdf_t
+        && a.kdf_p == b.kdf_p
+}
+
+/// Identity of a container, cheap to hash, for counting which one a file holds.
+fn container_key(m: &Marker) -> ([u8; 16], [u8; 8], u16, u16, u32, u64, u32, u32, u32) {
+    (
+        m.salt,
+        m.key_id,
+        m.k,
+        m.n,
+        m.shard_len,
+        m.plaintext_len,
+        m.kdf_m,
+        m.kdf_t,
+        m.kdf_p,
+    )
+}
+
+/// Which container a mixed file is: the one most of its shards belong to.
+///
+/// Taking the first shard in file order (the previous rule) meant a single
+/// foreign shard glued to the front of a file claimed slot 0, made `inspect`
+/// report a healthy container and made `open` fail with "authentication
+/// failed" — a message that sends the user looking in the wrong place. Files
+/// assembled by hand, by `cat`, or by a backup tool do end up mixed.
+fn pick_container(found: &[Found]) -> Option<Marker> {
+    let mut votes: std::collections::HashMap<_, (usize, usize, Marker)> =
+        std::collections::HashMap::new();
+    for (pos, f) in found.iter().enumerate() {
+        let entry = votes
+            .entry(container_key(&f.marker))
+            .or_insert((0, pos, f.marker.clone()));
+        entry.0 += 1;
+    }
+    votes
+        .into_values()
+        .max_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)))
+        .map(|(_, _, m)| m)
 }
 
 /// Shards in geometry order; `None` where a shard of the container is missing.
 type ShardSet = Vec<Option<Vec<u8>>>;
 
 fn load(buf: &[u8]) -> Result<(Marker, ShardSet, usize), Error> {
-    let (found, shards) = scan(buf);
-    if found.is_empty() {
-        return Err(Error::NoShards);
-    }
-    let template = found[0].marker.clone();
+    let found = scan(buf);
+    let template = match pick_container(&found) {
+        Some(m) => m,
+        None => {
+            // Two very different situations look the same from here, and a
+            // script cares which one it is: random bytes are a bad argument
+            // (exit 1), while a file that still carries the KSV1 container
+            // fingerprint and no surviving shard is lost data (exit 4).
+            return Err(if buf.windows(FP.len()).any(|w| w == FP) {
+                Error::DataLost
+            } else {
+                Error::NoShards
+            });
+        }
+    };
     let n = template.n as usize;
     let k = template.k as usize;
     // Second line of defence. `Marker::from_bytes` already refuses geometry the
@@ -328,13 +453,16 @@ fn load(buf: &[u8]) -> Result<(Marker, ShardSet, usize), Error> {
     let mut clean: ShardSet = vec![None; n];
     let mut foreign = 0usize;
     for f in &found {
-        let m = &f.marker;
-        let same = m.k == template.k && m.n == template.n && m.shard_len == template.shard_len;
-        if !same {
+        if !same_container(&template, &f.marker) {
             foreign += 1;
             continue;
         }
-        clean[m.index as usize] = shards[m.index as usize].clone();
+        let idx = f.marker.index as usize;
+        // A duplicate of the same shard (a stale copy, a repaired file next to
+        // the broken one) is not foreign; the first one in file order wins.
+        if clean[idx].is_none() {
+            clean[idx] = Some(shard_bytes(buf, f).to_vec());
+        }
     }
     Ok((template, clean, foreign))
 }
@@ -462,7 +590,7 @@ pub fn repair(buf: &[u8]) -> Result<Vec<u8>, Error> {
 
 /// Demo helper: physically destroy `count` shards (deterministic by `seed`).
 pub fn shred(buf: &[u8], count: usize, seed: u64) -> Vec<u8> {
-    let (found, _) = scan(buf);
+    let found = scan(buf);
     let mut out = buf.to_vec();
     if found.is_empty() {
         return out;

@@ -16,6 +16,7 @@ needs.
 |---|---|---|---|
 | `aead` | 0.5.2 | transitive | MIT OR Apache-2.0 |
 | `argon2` | 0.5.3 | direct | MIT OR Apache-2.0 |
+| `base64` | 0.22.1 | direct | MIT OR Apache-2.0 |
 | `base64ct` | 1.8.3 | transitive | Apache-2.0 OR MIT |
 | `blake2` | 0.10.6 | transitive | MIT OR Apache-2.0 |
 | `block-buffer` | 0.10.4 | transitive | MIT OR Apache-2.0 |
@@ -35,7 +36,7 @@ needs.
 | `digest` | 0.10.7 | transitive | MIT OR Apache-2.0 |
 | `digest` | 0.11.3 | transitive | MIT OR Apache-2.0 |
 | `ed25519` | 3.0.0 | transitive | Apache-2.0 OR MIT |
-| `ed25519-dalek` | 3.0.0 | direct | BSD-3-Clause |
+| `ed25519-dalek` | 3.0.0 | transitive | BSD-3-Clause |
 | `generic-array` | 0.14.7 | transitive | MIT |
 | `getrandom` | 0.2.17 | transitive | MIT OR Apache-2.0 |
 | `hybrid-array` | 0.4.16 | transitive | MIT OR Apache-2.0 |
@@ -47,7 +48,7 @@ needs.
 | `password-hash` | 0.5.0 | transitive | MIT OR Apache-2.0 |
 | `poly1305` | 0.8.0 | transitive | Apache-2.0 OR MIT |
 | `ppv-lite86` | 0.2.21 | transitive | MIT OR Apache-2.0 |
-| `proc-macro2` | 1.0.109 | transitive | MIT OR Apache-2.0 |
+| `proc-macro2` | 1.0.113 | transitive | MIT OR Apache-2.0 |
 | `quote` | 1.0.47 | transitive | MIT OR Apache-2.0 |
 | `rand` | 0.8.8 | direct | MIT OR Apache-2.0 |
 | `rand_chacha` | 0.3.1 | transitive | MIT OR Apache-2.0 |
@@ -55,8 +56,8 @@ needs.
 | `rustc_version` | 0.4.1 | transitive | MIT OR Apache-2.0 |
 | `semver` | 1.0.28 | transitive | MIT OR Apache-2.0 |
 | `serde_core` | 1.0.230 | transitive | MIT OR Apache-2.0 |
-| `serde_json` | 1.0.157 | direct | MIT OR Apache-2.0 |
-| `sha2` | 0.11.3 | direct | MIT OR Apache-2.0 |
+| `serde_json` | 1.0.157 | transitive | MIT OR Apache-2.0 |
+| `sha2` | 0.11.3 | transitive | MIT OR Apache-2.0 |
 | `signature` | 3.0.0 | transitive | Apache-2.0 OR MIT |
 | `subtle` | 2.6.1 | transitive | BSD-3-Clause |
 | `syn` | 2.0.119 | transitive | MIT OR Apache-2.0 |

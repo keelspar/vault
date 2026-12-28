@@ -29,6 +29,9 @@ common failure mode: **the good copy you have is subtly broken.**
 3. **Record a hash** of the plaintext somewhere outside the container
    (`sha256sum`, `Get-FileHash`). It is your only way to prove a restore was exact.
 4. **Scrub** monthly: `inspect` every container, and `repair` anything that is not 11/11.
+   `inspect` reads the geometry without the password; `verify` goes one step further and proves
+   the password still opens it, without writing the plaintext anywhere — run it on the containers
+   you would actually have to restore from.
 5. **Drill** twice a year: restore a random container into a scratch directory and compare
    hashes.
 
@@ -40,8 +43,13 @@ common failure mode: **the good copy you have is subtly broken.**
 0 3 1 * * for f in /backup/*.ksv; do
   s=$(ksv inspect "$f" | awk '/status/{print}');
   case "$s" in *openable*) ;; *) echo "ATTENTION: $f -> $s";; esac
+  ksv verify "$f" --password-file /etc/ksv/pw --quiet || echo "ATTENTION: $f does not open"
 done | mail -s "ksv health" you@example.com
 ```
+
+`verify` is the cheaper answer to "would a restore work tonight?": it decrypts in memory,
+checks the password, and writes no file — so a cron job cannot leave plaintext in `/tmp` and a
+failure is one exit code away from an alarm (exit `3` wrong password, `4` too few shards).
 
 **Windows (Task Scheduler → Create Task → monthly):**
 

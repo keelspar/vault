@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Keelspar Vault
+GenericName=Encrypted container
+Comment=Seal a file into a container that survives losing shards
+Comment[ru]=Запечатать файл в контейнер, переживающий потерю шардов
+Exec=ksv-gui
+Icon=ksv
+Terminal=false
+Categories=Utility;Security;
+Keywords=vault;encrypt;backup;shards;recovery;
+StartupNotify=true

@@ -1,11 +1,16 @@
 # CLI Reference
 
 ```
-ksv seal    <in>     -o <out.ksv> [password] [--k 8] [--parity 3] [--fast-kdf]
-ksv open    <in.ksv> -o <out>     [password]
-ksv inspect <in.ksv> [--json]
-ksv repair  <in.ksv> -o <healed.ksv>
-ksv shred   <in.ksv> -o <damaged.ksv> --count 3 [--seed 7]
+ksv seal     <in>     -o <out.ksv> [password] [--k 8] [--parity 3] [--fast-kdf] [--armor]
+                      [--quiet] [--json]
+ksv open     <in.ksv> (-o <out> | --stdout) [password] [--force] [--quiet] [--json]
+ksv verify   <in.ksv> [password] [--quiet] [--json]
+ksv inspect  <in.ksv> [--json] [--quiet]
+ksv repair   <in.ksv> -o <healed.ksv>
+ksv shred    <in.ksv> -o <damaged.ksv> --count 3 [--seed 7]
+ksv completion <bash|zsh|fish|powershell>
+ksv export-icon <file.png>
+ksv --selftest
 ksv --version
 ksv --help
 ```
@@ -24,15 +29,20 @@ error — a typo like `--pariy 3` will never silently fall back to a default.
 `-p 'passphrase'` lands in shell history and, on Linux, in the process list — it is the
 convenient option, not the safe one. `--password-file` is what a scheduled job should use.
 
+An empty password is refused from all three sources: `-p ""` is usually an unset shell
+variable, and a container sealed against nothing opens for anyone holding the file. Passing
+`-p` together with `--password-file` is also an error — picking one silently would leave the
+user believing the other was used.
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | `0` | success (also for `--help`, `--version`, and for running `ksv` with no arguments) |
 | `1` | failure: I/O error, corrupt container, **output file already exists** |
-| `2` | bad usage: unknown option, missing argument, unparsable number |
+| `2` | bad usage: unknown option, missing or extra argument, empty password, `-o` pointing at the input, unparsable number |
 | `3` | wrong password (key check value mismatch) |
-| `4` | not enough shards — the data is lost |
+| `4` | not enough shards, a container whose every shard is destroyed, or `inspect` of a container that cannot be opened — the data is lost |
 
 Scripts can rely on these:
 
@@ -44,6 +54,10 @@ ksv open backup.ksv -o /tmp/out -p - < /run/secrets/ksv || exit $?
 There is no partial success: a container is either written completely or an error is
 reported and nothing is written.
 
+`inspect` exits `0` when the report describes a container that can be opened, and `4` when it
+cannot — the same code `open` gives for that file. It prints the report either way, so
+`ksv inspect x.ksv || echo "lost"` works without parsing text.
+
 ## Never overwriting by accident
 
 Every command that writes a file refuses to touch an existing path:
@@ -53,14 +67,32 @@ $ ksv seal secret.db -o report.txt -p 'pass'
 error: report.txt already exists — pass --force to overwrite
 ```
 
+A device or a pipe is not a file that could be overwritten, so `ksv open x.ksv -o /dev/null`
+works without `--force` — useful for checking a container without leaving plaintext behind.
+
+`--force` never applies to the input: `-o` may not name the file being read, because
+`ksv open note.ksv -o note.ksv --force` would replace the container with its own plaintext.
+That case is a usage error (exit `2`), not an overwrite.
+
 `--force` is the explicit opt-in, on `seal`, `open`, `repair` and `shred`. This is not
 politeness: without it, a mistyped `-o` silently destroys whatever was at that path, and a
 tool that promises not to lose data must not lose data by itself.
 
-The check is not merely optimistic. The file is created with `create_new`, so anything that
-appears at that path between the check and the write — including a swapped-in symlink — is
-still refused. Output files are written with mode `0600` on Unix and flushed with `fsync`
-before the command reports success.
+The check is not merely optimistic. The temporary file is created with `create_new`, so
+anything that appears at that path in the meantime — including a swapped-in symlink — is not
+followed.
+
+### An output is complete or it does not exist
+
+Outputs are written to a sibling temporary file, flushed with `fsync`, and only then renamed
+over the target. `rename` inside one directory is atomic, so a kill, a full disk or a power
+cut leaves either the previous file or the complete new one — never half a container that
+looks like a success. The directory entry is flushed too, or the rename itself could be
+undone by a power cut while the data is already on the platter.
+
+Output files get mode `0600` on Unix whatever the umask says, and the temporary file is
+removed on every failure path. Devices and pipes (`-o /dev/null`, `-o /dev/stdout`) are
+written straight through: they have no name to rename and no mode to set.
 
 ---
 
@@ -91,6 +123,7 @@ sealed  secret.db  ->  vault.ksv
 | `--k` | `8` | data shards; `1..=200` |
 | `--parity` | `2` | extra shards; `k + parity <= 254` |
 | `--fast-kdf` | off | cheap Argon2id (8 MiB, 1 pass) — **tests and demos only** |
+| `--armor` | off | write the container as paste-safe base64 text (`-----BEGIN KSV MESSAGE-----`); `open` and `inspect` detect it automatically |
 | `--force` | off | overwrite the output file if it exists |
 
 The output file replaces the input at no point: the original stays untouched.
@@ -106,11 +139,59 @@ ksv open damaged.ksv -o restored.db -p "passphrase"
 | Option | Meaning |
 |---|---|
 | `-o`, `--out` | where to write the plaintext |
+| `--stdout` | write the plaintext to stdout instead of a file, for pipes |
 | password | `-p <pass>`, `-p -` (stdin) or `--password-file <f>` |
 | `--force` | overwrite the output file if it exists |
+| `--quiet` | no summary lines; errors still go to stderr |
+| `--json` | one JSON object on stdout instead of the summary |
 
 Failure is explicit: a wrong password says so before any ciphertext is touched, and a
 container with too few shards says how many are present.
+
+`--stdout` makes the tool a normal pipe citizen: the bytes go out, the progress lines go to
+stderr, and a failure part-way still exits non-zero, so `set -o pipefail` catches it.
+
+```bash
+ksv open archive.ksv --stdout -p - < /run/secrets/ksv | tar -x -C /restore
+ksv open photo.ksv --stdout -p "$PW" > photo.jpg
+```
+
+`--stdout` and `-o` are mutually exclusive, and so are `--stdout` and `--json`: two things
+cannot own the same stream.
+
+## `ksv verify`
+
+Answers one question — *can this container still be opened with this password?* — and writes
+nothing. The plaintext is decrypted in memory, checked, and wiped; no file appears next to
+the container, which is exactly what you want when the answer might be "no".
+
+```bash
+ksv verify backup.ksv -p "passphrase"
+```
+
+```
+verified  backup.ksv  ok
+  plaintext      4194304 bytes  (decrypted in memory, nothing written)
+  shards         12/12 present
+  key id         126445fdebc05b26
+  time           412.6 ms
+```
+
+| Option | Meaning |
+|---|---|
+| password | `-p <pass>`, `-p -` (stdin) or `--password-file <f>` |
+| `--quiet` | no output at all, only the exit code |
+| `--json` | `{"ok":true,"file":…,"plaintext_size":…,"k":…,"parity":…,"n":…,"present":…,"missing":[…],"foreign_shards":0,"key_id":"…","ms":…}` |
+
+Exit codes are the ones from the table below: `0` openable, `3` wrong password, `4` lost,
+`1` not a container. That makes it a monitoring check without parsing:
+
+```bash
+ksv verify nightly.ksv --password-file /run/secrets/ksv --quiet || alert "backup is gone"
+```
+
+Reading 4 GiB through `verify` costs the same as `open` minus the disk write; on a schedule,
+verify the largest container you have and spot-check the rest.
 
 ## `ksv inspect`
 
@@ -203,6 +284,10 @@ ksv shred vault.ksv -o damaged.ksv --count 3 --seed 7
 and its CRC no longer matches, so the shard is discarded on read. It is **not** a secure
 erase tool and must not be used as one.
 
+The summary reports shards actually destroyed, not shards asked for: `--count 999999` on a
+10-shard container prints `shredded 10 of 10 shard(s)`. `--count 0` is a usage error, and a
+file with no valid shards is an error (exit `1`) rather than a no-op reported as success.
+
 ## `ksv self-update`
 
 The only command that touches a network, and it never runs on its own.
@@ -211,7 +296,7 @@ The only command that touches a network, and it never runs on its own.
 ksv self-update --check     # print the newest release, change nothing
 ksv self-update             # download and verify, install nothing
 ksv self-update --yes       # verify, then replace this binary
-ksv self-update --to v0.1.0-beta.2 --yes   # pin a release
+ksv self-update --to v0.1.0-beta.3 --yes   # pin a release
 ```
 
 | Option | Meaning |
@@ -244,10 +329,56 @@ On Windows the running image cannot be replaced, so the previous binary is renam
 A binary built with `--no-default-features` has no update code at all; `ksv self-update` in it
 prints one line explaining that and exits 1.
 
+## `ksv completion`
+
+Prints a completion script for your shell. Nothing is installed and no file is touched: the
+output is yours to place.
+
+```bash
+# bash, current session
+source <(ksv completion bash)
+# zsh
+ksv completion zsh > "${fpath[1]}/_ksv"
+# fish
+ksv completion fish > ~/.config/fish/completions/ksv.fish
+# PowerShell (also spelled `pwsh`)
+ksv completion powershell | Out-String | Invoke-Expression
+```
+
+The scripts complete the subcommands and the flags of the command you have typed so far.
+
+## `ksv export-icon`
+
+Writes the 32×32 application icon that the window uses, as a PNG — for a desktop entry, a
+README or a package that needs one. The encoder is built in (no image crate), so the binary
+that writes it is the same one you already have.
+
+```bash
+ksv export-icon ksv.png
+```
+
+```
+wrote ksv.png (32x32, 4196 bytes)
+```
+
+## `ksv --selftest`
+
+Seals, armours, opens and re-opens a damaged container in memory, then checks that a wrong
+password is refused. It touches no files and needs no password. It answers one question that
+no unit test can: *does this binary work on this machine at all?* — useful in a Dockerfile,
+on a freshly unpacked release archive, or when a report says "it does not start".
+
+```
+ksv --selftest
+selftest ok: 43 bytes sealed, armoured, opened; still opens with 2 of 6 shards destroyed; a wrong password is refused
+```
+
+Exit `0` means yes. It is also run in CI on every platform, against the packaged binary.
+
 ## `ksv --version` / `-V`
 
 ```
-ksv 0.1.0-beta.2
+ksv 0.1.0-beta.3
 ```
 
 The string to quote in every bug report.
@@ -258,7 +389,7 @@ The string to quote in every bug report.
 |---|---|---|
 | `k` | `1..=200` | larger `k` means finer granularity, more CPU |
 | `k + parity` | `<= 254` | Reed–Solomon over GF(256) can address at most 254 shards |
-| file size | bounded by memory | whole file is read into RAM; `shard_len` is a `u32` |
+| file size | bounded by memory | the whole file is read into RAM and the peak is about **6x its size** (60 MB measured at 374 MB resident). Above 64 MiB `seal` and `open` print a note with the estimate; on a machine that cannot spare it the kernel kills the process with `Killed` and no further explanation |
 | password | any UTF-8, no maximum | use a password manager; there is no strength meter |
 
 ## Error messages
@@ -266,7 +397,9 @@ The string to quote in every bug report.
 | Message | Cause | What to do |
 |---|---|---|
 | `wrong password (key check value mismatch)` | password is not the one used at `seal` | retry; the key check value means this is decided before decryption, so it is never a false alarm |
+| `this container asks for Argon2 parameters this build refuses (m=… KiB, t=…, p=…)` | the marker requests more Argon2 memory, passes or lanes than the reader will run — a real container never does | treat the file as hostile; it is not a password problem and retrying will not help |
 | `not enough shards: N of K needed — data is lost` | fewer than `k` shards survive | restore the file from another copy; `repair` cannot invent information that no longer exists |
+| `this is a KSV1 container and none of its shards survive — data is lost` | the file is recognisably a container (its KSV1 signature is intact) but no shard inside it passes its checksum | same as above; unlike a truncated file this one cannot even say how many shards it had |
 | `no valid KSV1 shards found in the file` | not a KSV1 container, or every marker is destroyed | confirm you opened the right file; check `damage` with `inspect` |
 | `shards from different containers mixed together` | shards of two containers in one file | separate the files; `inspect` usually still works and names the foreign shards |
 | `container is corrupt or was tampered with` | marker/AEAD mismatch after successful key check | treat as hostile; re-open from a trusted copy |

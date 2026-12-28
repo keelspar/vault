@@ -13,26 +13,38 @@ Install Rust if needed: [rustup.rs](https://rustup.rs).
 
 ## Reproducible builds
 
-The release binaries are reproducible against the compiler version recorded in the release
-workflow (currently `1.88.0`, the same version the MSRV job uses). Two builds of the same source
-with that compiler produce identical bytes, in different directories:
+The release workflow pins the compiler (`1.88.0`, the same version the MSRV job uses), so a
+build does not change from week to week. Two builds of the same source in the same environment
+are byte-identical — that is checked by building twice into different target directories and
+comparing:
 
 ```bash
 rustup toolchain install 1.88.0 --profile minimal
-cargo +1.88.0 build --release --locked
-sha256sum target/release/ksv
+rustup target add x86_64-unknown-linux-musl --toolchain 1.88.0
+cargo +1.88.0 build --release --locked --target x86_64-unknown-linux-musl
+sha256sum target/x86_64-unknown-linux-musl/release/ksv
 ```
 
-Compare that hash with the bare binary attached to the release (`ksv-<target>`, in
-`SHA256SUMS`). Checked again on 2026-12-27 after the move to 1.88.0: two builds from separate
-target directories, same source, same compiler → same bytes,
-`dee194a5c75ea75b6c49d6e88dd58dbec1f13f357971a832564874009d005799` (832 672 bytes on Linux
-x86_64). Only the Linux artefacts can be reproduced this way: the Windows and macOS binaries
-are built by the same workflow but with their own compilers, so compare them against
-`SHA256SUMS`, not against a local build.
+Note the `--target`: the released Linux binary is static musl, and a plain `cargo build` produces
+a glibc binary with a different hash.
 
-A different `rustc` version will produce different bytes. That is why the release workflow pins
-the compiler rather than tracking `stable`.
+**A rebuild on a different machine will not match the released bytes, and this file used to
+claim otherwise.** Absolute cargo paths are compiled into panic messages, so the released
+binary contains `/home/runner/.cargo/...` and a rebuild in your home directory contains your
+paths instead. Same size, same compiler, different hash — verified against the 0.1.0-beta.2
+Linux binary, which is 949 400 bytes built from the same source.
+
+What actually proves a download is:
+
+1. the Ed25519 signature over `SHA256SUMS`, checked against `signing-key.pub.pem` in the
+   repository — the private key is not on any machine that builds the release;
+2. the build attestation, which records the workflow, the commit and the runner that produced
+   the file (`gh attestation verify <file> --repo keelspar/vault`).
+
+Reproducibility remains useful in the weaker, honest sense: the source you read is the source
+that was compiled, the compiler is pinned, and `cargo audit` runs on every push. Making the
+bytes identical across machines would mean trimming build paths (`-Z trim-paths`) or building
+inside a fixed container; that is on the roadmap, not in this release.
 
 ## Known-answer vectors
 
@@ -121,6 +133,26 @@ rustup target add x86_64-unknown-linux-musl
 cargo build --release --locked --target x86_64-unknown-linux-musl
 ```
 
+### Checking the other platforms without them
+
+A Linux machine can still prove most of the Windows and macOS code: `cargo check` runs the
+type checker over every `#[cfg(...)]` branch without linking, which is where the
+"compiles only on Windows" mistakes live.
+
+```bash
+sh scripts/check-targets.sh
+```
+
+It type-checks all five release targets, then builds and *runs* the static musl binary (a
+second libc, the same shape as the released x86_64 artifact) and links the aarch64 artifact
+with the `rust-lld` that ships with the toolchain.
+
+What this does **not** cover: linking the Windows and macOS binaries, running them, and all
+of `src/gui.rs` — the window pulls 275 crates and needs a real desktop. Those are the CI
+matrix's job (`build.yml`), which runs on `ubuntu-latest`, `windows-latest` and `macos-latest`
+and runs `ksv-gui --selftest` on each, so a green build means the window starts and
+round-trips on all three, not only that it compiled.
+
 ## Packaging a crate
 
 ```bash
@@ -131,10 +163,10 @@ cargo package --allow-dirty --no-verify
 The published crate is the library plus the `ksv` binary; the published package name is
 `keelspar`, the library and binary are both named `ksv`.
 
-Because `0.1.0-beta.2` is a pre-release, installing it requires the explicit version:
+Because `0.1.0-beta.3` is a pre-release, installing it requires the explicit version:
 
 ```bash
-cargo install keelspar --version 0.1.0-beta.2
+cargo install keelspar --version 0.1.0-beta.3
 ```
 
 ## Code layout

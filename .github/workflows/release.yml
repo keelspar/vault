@@ -44,18 +44,26 @@ jobs:
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
             tool: cargo
+            gui: true
           - target: aarch64-unknown-linux-musl
             os: ubuntu-latest
             tool: cross
+            gui: false
           - target: aarch64-apple-darwin
             os: macos-latest
             tool: cargo
+            gui: true
+          # An Intel runner image, not the arm64 one: cross-compiling there put
+          # this job in the same saturated pool as Apple Silicon, and twice in a
+          # row it was never given a machine at all.
           - target: x86_64-apple-darwin
-            os: macos-latest
+            os: macos-15-intel
             tool: cargo
+            gui: true
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             tool: cargo
+            gui: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -91,6 +99,53 @@ jobs:
             cargo build --release --locked --target ${{ matrix.target }}
           fi
 
+      # Does the binary we are about to package actually start on the platform
+      # it was built for? Tests link the library through a different harness;
+      # this runs the shipped executable, including the musl ones.
+      - name: Self-test the built binary
+        if: matrix.target != 'aarch64-unknown-linux-musl'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="target/${{ matrix.target }}/release/ksv"
+          case "${{ matrix.target }}" in *windows*) BIN="$BIN.exe" ;; esac
+          "$BIN" --version
+          "$BIN" --selftest
+
+      # The desktop window, for the targets that build it without a
+      # cross-compilation toolchain. aarch64 Linux is console-only for now.
+      - name: Build the window
+        if: matrix.gui
+        shell: bash
+        run: cargo build --release --locked --features gui --target ${{ matrix.target }}
+
+      - name: Package the window
+        if: matrix.gui
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          NAME="ksv-gui-${VERSION}-${{ matrix.target }}"
+          BIN=ksv-gui
+          case "${{ matrix.target }}" in *windows*) BIN=ksv-gui.exe ;; esac
+          mkdir -p "dist/$NAME"
+          cp "target/${{ matrix.target }}/release/$BIN" "dist/$NAME/"
+          cp LICENSE NOTICE THIRD-PARTY-NOTICES.md THIRD-PARTY-GUI.md "dist/$NAME/"
+          case "${{ matrix.target }}" in
+            *windows*) ;;
+            *) cp docs/ksv.1 packaging/ksv.desktop "dist/$NAME/" ;;
+          esac
+          case "${{ matrix.target }}" in
+            *windows*) cp "target/${{ matrix.target }}/release/ksv-gui.exe" "dist/ksv-gui-${{ matrix.target }}.exe" ;;
+            *)         cp "target/${{ matrix.target }}/release/ksv-gui" "dist/ksv-gui-${{ matrix.target }}" ;;
+          esac
+          cd dist
+          case "${{ matrix.target }}" in
+            *windows*) 7z a "${NAME}.zip" "$NAME" > /dev/null ;;
+            *)         tar -czf "${NAME}.tar.gz" "$NAME" ;;
+          esac
+          rm -rf "$NAME"
+
       - name: Package
         shell: bash
         run: |
@@ -101,7 +156,11 @@ jobs:
           case "${{ matrix.target }}" in *windows*) BIN=ksv.exe ;; esac
           mkdir -p "dist/$NAME"
           cp "target/${{ matrix.target }}/release/$BIN" "dist/$NAME/"
-          cp LICENSE NOTICE THIRD-PARTY-NOTICES.md "dist/$NAME/"
+          cp LICENSE NOTICE THIRD-PARTY-NOTICES.md THIRD-PARTY-GUI.md "dist/$NAME/"
+          case "${{ matrix.target }}" in
+            *windows*) ;;
+            *) cp docs/ksv.1 packaging/ksv.desktop "dist/$NAME/" ;;
+          esac
           # Bare binary as well as the archive: `ksv self-update` downloads this one.
           case "${{ matrix.target }}" in
             *windows*) cp "target/${{ matrix.target }}/release/ksv.exe" "dist/ksv-${{ matrix.target }}.exe" ;;
