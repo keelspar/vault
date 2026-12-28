@@ -52,7 +52,7 @@ eframe = { version = "0.33", optional = true }
 [dev-dependencies]
 # Pinned by minor version so a new proptest release cannot quietly raise the floor the
 # MSRV job checks; 1.9 is the version the suite is verified against.
-proptest = "~1.9"
+proptest = "~1.12"
 
 [profile.release]
 opt-level = 3
