@@ -40,24 +40,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # `selftest` is false wherever the built binary cannot run on the runner
+        # that produced it: the steps below execute it, and running an arm64
+        # binary on an Intel machine is not something GitHub gives us.
         include:
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
             tool: cargo
             gui: true
+            selftest: true
           - target: aarch64-unknown-linux-musl
             os: ubuntu-latest
             tool: cross
             gui: false
-          # `macos-latest` (arm64). On 2026-12-28 GitHub twice failed to hand out
-          # a runner for this label ("The job was not acquired by Runner of type
-          # hosted"), which cancelled the target while the other four built; a
-          # rerun is the fix. `macos-14` is not offered to this repository, so
-          # naming it only made the cancellation instant.
+            selftest: false
+          # Built on the Intel image, cross-compiled. GitHub repeatedly failed to
+          # hand out a hosted arm64 macOS runner ("The job was not acquired by
+          # Runner of type hosted", three runs in a row, cancelled after 15
+          # minutes each), so this target stopped depending on that pool. The
+          # macOS SDK is universal and cargo passes `-arch arm64`, so the only
+          # thing lost is the ability to run the result here.
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-15-intel
             tool: cargo
             gui: true
+            selftest: false
           # An Intel runner image, not the arm64 one: cross-compiling there put
           # this job in the same saturated pool as Apple Silicon, and twice in a
           # row it was never given a machine at all.
@@ -65,10 +72,12 @@ jobs:
             os: macos-15-intel
             tool: cargo
             gui: true
+            selftest: true
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             tool: cargo
             gui: true
+            selftest: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -108,7 +117,7 @@ jobs:
       # it was built for? Tests link the library through a different harness;
       # this runs the shipped executable, including the musl ones.
       - name: Self-test the built binary
-        if: matrix.target != 'aarch64-unknown-linux-musl'
+        if: matrix.selftest
         shell: bash
         run: |
           set -euo pipefail
