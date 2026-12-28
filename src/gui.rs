@@ -529,8 +529,7 @@ impl App {
                     Some(text) => self.armored = text,
                     None => {
                         self.status = Some(Status::bad(
-                            "Nothing to paste: the clipboard looks empty (try Ctrl+V in the box)."
-                                .into(),
+                            "Nothing to paste: the clipboard looks empty (try Ctrl+V in the box).",
                         ))
                     }
                 }
