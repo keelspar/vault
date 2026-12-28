@@ -43,6 +43,15 @@ Nothing yet.
 
 - `verify`/`inspect` on a container with missing shards used to report the geometry only; the
   `--json` report now carries `missing` as a real array.
+- **The release job no longer asks for two macOS runners at once.** A hosted macOS runner is
+  scarce for this account: the second macOS job queued, waited, and was cancelled by GitHub
+  after fifteen minutes ("The job was not acquired by Runner of type hosted") — three release
+  attempts in a row died that way while the other four targets built. The two macOS targets now
+  live in a job with `max-parallel: 1`, and the arm64 build is cross-compiled on the Intel image
+  (the arm64 runner pool is the one that kept failing), so it no longer waits for a machine that
+  never arrives.
+- **zbus 5.19.1** (RUSTSEC-2026-0724): a message with an unknown header field could cut a
+  program off from D-Bus. It arrives through the Linux window's accessibility stack.
 
 ## [0.1.0-beta.3] — 2026-12-26
 
