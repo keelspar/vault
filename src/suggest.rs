@@ -8,7 +8,7 @@
 //! strength meter: it makes a random string from a known alphabet, which is the
 //! only part of the problem a program can actually solve.
 
-use rand::{rngs::OsRng, RngCore};
+use crate::vault::os_random;
 
 /// Characters a suggested password is drawn from, minus the ones people read
 /// wrong: no `0`/`O`, no `1`/`l`/`I`.
@@ -30,7 +30,7 @@ pub fn suggest(len: usize) -> String {
     let mut out = String::with_capacity(len);
     let mut buf = [0u8; 64];
     while out.len() < len {
-        OsRng.fill_bytes(&mut buf);
+        os_random(&mut buf);
         for &b in &buf {
             if out.len() == len {
                 break;
