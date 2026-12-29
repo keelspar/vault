@@ -1,32 +1,42 @@
-# Keelspar Vault 0.1.3
+# Keelspar Vault 0.1.4
 
-The crate is now published as **`ksv`**, the name of the command.
+`cargo install ksv` — the line the last release introduced — failed on rustc 1.88,
+the compiler this crate declares as its minimum.
 
-Until `0.1.2` it went to crates.io as `keelspar` — after the project rather than
-after the thing people type. The result was an install line (`cargo install
-keelspar`) that produced a tool called `ksv`, and a crates.io page that read like
-a different product.
+Cargo resolves dependencies from scratch when installing from crates.io: it does
+not read the committed lockfile unless `--locked` is passed. `ml-kem` 0.3.8
+raised its own requirement to rustc 1.89 while our dependency was written as
+`ml-kem = "0.3.7"`, so a fresh resolution on 1.88.0 stopped with
+
+```
+rustc 1.88.0 is not supported by the following packages:
+  keccak@0.2.4 requires rustc 1.89
+  ml-kem@0.3.8 requires rustc 1.89
+```
+
+Our own builds never saw it: the lockfile pins 0.3.7 and CI built with
+`--locked`.
 
 ## What changed
 
-- **`cargo install ksv`** is the install line. The crate and the binary share one
-  name.
-- **Library users are unaffected.** The library was already `ksv` (`[lib] name =
-  "ksv"`), so `use ksv::…` in dependent code keeps compiling. Only the package
-  name in `Cargo.toml` and on crates.io changed.
-- Everything else is identical to `0.1.2`: KSV1 unchanged and still readable from
-  every earlier release, the same exit codes, the same KDF limits, the same MSRV
-  (1.88), `ksv passwd`, `inspect --deep`, no empty file on a failed `open`.
+- **`ml-kem` is pinned exactly** (`=0.3.7`), with a comment naming the reason and
+  asking the next person to bump it together with `rust-version`.
+- **CI now walks the user's path**: the MSRV job moves `Cargo.lock` aside, runs
+  `cargo install --path .` on 1.88.0 and executes the result, so a dependency
+  that raises its minimum can no longer hide behind the lockfile.
+- The install section says both lines plainly:
 
-The old `keelspar` crate remains on crates.io with `0.1.0`–`0.1.2`. Installing it
-still works and gives you an older build of this program under a name nobody
-types; `ksv` is the one to use.
+```
+cargo install ksv                 # on rustc 1.89 or newer
+cargo install ksv --locked        # on 1.88, the declared minimum
+```
 
-## What is stable
+## What did not change
 
-The KSV1 format, the exit codes, the KDF limits and the MSRV are unchanged since
-`0.1.0`. KSV2 is still a draft: it may change before `0.2.0`, and containers
-written today will stop opening when it does.
+Everything else is `0.1.3`: the crate name `ksv`, `ksv passwd`, `inspect --deep`,
+no empty file on a failed `open`, the low-order X25519 refusal, KSV1 unchanged
+and readable from every earlier release, same exit codes, same KDF limits. The
+library stays `use ksv::…`.
 
 ## Verify what you downloaded
 

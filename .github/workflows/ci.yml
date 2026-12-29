@@ -193,3 +193,15 @@ jobs:
         run: |
           cargo build --release --locked
           cargo test --release --locked
+      # `cargo install ksv` resolves dependencies from scratch — it does not read
+      # the committed lockfile the way `--locked` does. A dependency that raises
+      # its own rust-version therefore breaks the install line on a compiler this
+      # crate still promises to support, and nothing above notices, because the
+      # lockfile pins the older version. Moving the lockfile aside reproduces
+      # exactly what a user gets.
+      - name: A plain install resolves on the declared minimum
+        run: |
+          mv Cargo.lock Cargo.lock.kept
+          cargo install --path . --root "$RUNNER_TEMP/ksv-min"
+          "$RUNNER_TEMP/ksv-min/bin/ksv" --selftest
+          mv Cargo.lock.kept Cargo.lock

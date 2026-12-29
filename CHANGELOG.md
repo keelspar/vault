@@ -7,6 +7,35 @@ incrementing the minor version.
 
 ## [Unreleased]
 
+## [0.1.4] — 2026-12-26
+
+`cargo install ksv` failed on the compiler this crate promises to support.
+
+Cargo resolves dependencies from scratch when installing from crates.io — it does
+not read the committed lockfile unless `--locked` is passed. `ml-kem` 0.3.8 raised
+its own requirement to rustc 1.89, our dependency was written `ml-kem = "0.3.7"`
+(caret), and so a fresh resolution on 1.88.0 died with
+
+```
+rustc 1.88.0 is not supported by the following packages:
+  keccak@0.2.4 requires rustc 1.89
+  ml-kem@0.3.8 requires rustc 1.89
+```
+
+Our own builds never saw it: the lockfile pins 0.3.7, and CI built `--locked`.
+
+- **`ml-kem` is pinned exactly** (`=0.3.7`) with a comment saying why and asking
+  the next person to bump it together with `rust-version`.
+- **CI now reproduces the user's path**: the MSRV job moves `Cargo.lock` aside,
+  runs `cargo install --path .` on 1.88.0 and executes the result. A dependency
+  that raises its minimum can no longer slip through by hiding behind the
+  lockfile.
+
+Verified: fresh resolution with no lockfile, `cargo install` on 1.88.0, then
+`ksv --selftest`, `seal`, `passwd` and `open` from the installed binary. And
+`cargo install ksv --version 0.1.3 --locked` from crates.io worked all along,
+which is what the previous release notes told people to run.
+
 ## [0.1.3] — 2026-12-26
 
 The crate is now published as **`ksv`**, the same name as the binary.

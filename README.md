@@ -153,8 +153,13 @@ stolen file, which is what makes a stolen file uninteresting to guess at.
 remember:
 
 ```bash
-cargo install ksv
+cargo install ksv                 # on rustc 1.89 or newer
+cargo install ksv --locked        # on 1.88, the declared minimum
 ```
+
+`--locked` builds exactly the dependency versions this release was tested with. Without it
+cargo resolves fresh, and a dependency may have raised its own compiler requirement in the
+meantime.
 
 Before `0.1.3` the crate was published as `keelspar` — same code, wrong name, and a
 `cargo install keelspar` still installs the older build. Use `ksv`.
