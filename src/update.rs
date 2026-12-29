@@ -74,22 +74,60 @@ pub trait Fetch {
 /// `curl -fsSL`, with a time limit and a size limit.
 pub struct Curl;
 
+/// A curl config line carrying `GITHUB_TOKEN`, when the user set one.
+///
+/// Passed through `--config -` on stdin rather than on the command line: argv is
+/// readable by every process on the machine, the environment is not. The token
+/// is read here and nowhere else — this tool never prints it, never stores it,
+/// and sends it only to api.github.com.
+fn auth_config() -> Option<String> {
+    let token = std::env::var("GITHUB_TOKEN").ok()?;
+    let token = token.trim();
+    if token.is_empty() {
+        return None;
+    }
+    Some(format!("header = \"Authorization: Bearer {token}\"\n"))
+}
+
+fn io_error(e: std::io::Error) -> UpdateError {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => UpdateError::Io(
+            "curl is not installed. Download the release by hand from \
+             https://github.com/keelspar/vault/releases and compare it with SHA256SUMS."
+                .into(),
+        ),
+        _ => UpdateError::Io(format!("could not run curl: {e}")),
+    }
+}
+
 impl Fetch for Curl {
     fn get(&self, url: &str) -> Result<Vec<u8>, UpdateError> {
-        let out = Command::new("curl")
+        let mut command = Command::new("curl");
+        command
             .args(["-fsSL", "--max-time", "120", "--max-redirs", "5"])
             .arg("--max-filesize")
-            .arg(MAX_DOWNLOAD.to_string())
-            .arg(url)
-            .output()
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => UpdateError::Io(
-                    "curl is not installed. Download the release by hand from \
-                     https://github.com/keelspar/vault/releases and compare it with SHA256SUMS."
-                        .into(),
-                ),
-                _ => UpdateError::Io(format!("could not run curl: {e}")),
-            })?;
+            .arg(MAX_DOWNLOAD.to_string());
+        let auth = auth_config();
+        if auth.is_some() {
+            command.args(["--config", "-"]);
+        }
+        command.arg(url);
+        let out = match auth {
+            Some(config) => {
+                use std::io::Write as _;
+                command.stdin(std::process::Stdio::piped());
+                command.stdout(std::process::Stdio::piped());
+                command.stderr(std::process::Stdio::piped());
+                let mut child = command.spawn().map_err(io_error)?;
+                if let Some(mut stdin) = child.stdin.take() {
+                    // If curl has already exited this fails with EPIPE, and the
+                    // status check below reports what actually went wrong.
+                    let _ = stdin.write_all(config.as_bytes());
+                }
+                child.wait_with_output().map_err(io_error)?
+            }
+            None => command.output().map_err(io_error)?,
+        };
         if !out.status.success() {
             return Err(curl_failure(url, &String::from_utf8_lossy(&out.stderr)));
         }
@@ -762,5 +800,24 @@ mod tests {
         let text = format!("{e}");
         assert!(text.contains("Could not resolve host"), "{text}");
         assert!(!text.contains("rate limit"), "{text}");
+    }
+
+    #[test]
+    fn a_token_becomes_a_curl_header_and_nothing_else() {
+        // The real variable is read, so the test sets and restores it: the
+        // developer's shell must not decide what this asserts.
+        let saved = std::env::var("GITHUB_TOKEN").ok();
+        unsafe { std::env::set_var("GITHUB_TOKEN", " tok123 ") };
+        assert_eq!(
+            auth_config().expect("a token was set"),
+            "header = \"Authorization: Bearer tok123\"\n"
+        );
+        // An empty variable means "no token", not "an empty bearer token".
+        unsafe { std::env::set_var("GITHUB_TOKEN", "   ") };
+        assert!(auth_config().is_none());
+        match saved {
+            Some(v) => unsafe { std::env::set_var("GITHUB_TOKEN", v) },
+            None => unsafe { std::env::remove_var("GITHUB_TOKEN") },
+        }
     }
 }

@@ -7,6 +7,28 @@ incrementing the minor version.
 
 ## [Unreleased]
 
+## [0.1.2] — 2026-12-26
+
+One fix, and an apology for the previous line.
+
+`0.1.1` added a friendlier message for a rate-limited `self-update --check` — the
+one that says *"wait, or set `GITHUB_TOKEN` and try again"*. The build did not
+read `GITHUB_TOKEN`. So the binary pointed at a solution it did not implement,
+which is precisely the kind of sentence this project is not supposed to ship.
+
+- **`self-update` now sends `GITHUB_TOKEN` when it is set**, as an
+  `Authorization: Bearer` header, and the anonymous limit of 60 requests an hour
+  stops applying. The token is handed to curl through `--config -` on stdin
+  rather than on the command line, because argv is readable by every process on
+  the machine; it is read from the environment and nowhere else, never printed,
+  never stored, and sent only to api.github.com.
+- Verified live against this repository with a token: `ksv 0.1.1 is up to date`
+  and exit 0. Without a token, from an address whose budget was spent, the same
+  command prints the explanation and exits 1 without writing anything.
+
+Everything else is identical to `0.1.1`: the alternative is to keep a promise in
+a released binary that the code does not keep, and that is a worse trade.
+
 ## [0.1.1] — 2026-12-26
 
 A bug-fix release with one new command. Everything below came out of an
