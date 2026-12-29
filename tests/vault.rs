@@ -1719,3 +1719,55 @@ fn cli_pubkey_matches_the_generated_file() {
     assert_eq!(printed, stored.trim());
     assert!(printed.starts_with("ksvpub1"));
 }
+
+/// Regression: KSV2's default KDF is 256 MiB, but the reader checked it against
+/// KSV1's frozen 64 MiB ceiling — so `seal --ksv2 -p …`, the most ordinary
+/// thing the format does, was refused by its own reader. Nothing in the suite
+/// noticed, because every other KSV2 test passed `--fast-kdf`.
+#[test]
+fn cli_ksv2_password_default_kdf() {
+    let dir = scratch("ksv2-default-kdf");
+    let input = dir.join("note.bin");
+    let data: Vec<u8> = (0..40_000u32).map(|i| (i % 241) as u8).collect();
+    std::fs::write(&input, &data).unwrap();
+    let container = dir.join("note.ksv2");
+
+    let st = Command::new(ksv())
+        .arg("seal")
+        .arg(&input)
+        .arg("-o")
+        .arg(&container)
+        // No --fast-kdf on purpose: the default cost is the thing under test.
+        .args(["-p", "harbour lantern velvet sparrow", "--ksv2", "--force"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "sealing with the default cost failed: {}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+
+    // The marker must record the stronger cost, and the reader must accept it.
+    let bytes = std::fs::read(&container).unwrap();
+    let m_cost = u32::from_le_bytes([bytes[8 + 44], bytes[8 + 45], bytes[8 + 46], bytes[8 + 47]]);
+    assert!(
+        m_cost >= 262_144,
+        "KDF memory was {m_cost} KiB, not KSV2's default"
+    );
+
+    let out = dir.join("out.bin");
+    let st = Command::new(ksv())
+        .arg("open")
+        .arg(&container)
+        .arg("-o")
+        .arg(&out)
+        .args(["-p", "harbour lantern velvet sparrow", "--force"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), data);
+}

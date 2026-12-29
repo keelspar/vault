@@ -15,6 +15,7 @@ pub mod format;
 pub mod gf;
 pub mod icon;
 pub mod output;
+pub mod policy;
 pub mod progress;
 pub mod rs;
 pub mod suggest;

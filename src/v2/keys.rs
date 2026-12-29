@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::v2::marker::{COMMIT_LEN, SALT_LEN};
-use crate::vault::{Error, Kdf, MAX_KDF_M, MAX_KDF_P, MAX_KDF_T};
+use crate::vault::{Error, Kdf};
 
 pub const KEY_LEN: usize = 32;
 pub const NONCE_LEN: usize = 24;
@@ -44,10 +44,21 @@ fn hkdf32(ikm: &[u8], salt: &[u8], info: &[u8]) -> Secret {
     out
 }
 
-/// Refuse Argon2id parameters outside the range this build will pay for.
+/// How much Argon2id work a KSV2 container may ask this build to do.
+///
+/// KSV1's ceiling is 64 MiB and stays there: raising it would stop old
+/// containers opening on small machines, and the format is frozen. KSV2 was
+/// designed around a 256 MiB default, so its ceiling has to be above that — it
+/// is 1 GiB, which is a lot of work but still less than a hostile file could
+/// ask for if there were no ceiling at all.
 ///
 /// The cost of an attacker-chosen KDF is paid by whoever opens the file, which
 /// is why the limit is on reading, not on writing.
+pub const MAX_KDF_M: u32 = 1_048_576; // KiB, 1 GiB
+pub const MAX_KDF_T: u32 = 16;
+pub const MAX_KDF_P: u32 = 16;
+
+/// Refuse Argon2id parameters outside the range this build will pay for.
 pub fn check_kdf_limits(kdf: Kdf) -> Result<(), Error> {
     if kdf.m_cost == 0 || kdf.m_cost > MAX_KDF_M || kdf.t_cost > MAX_KDF_T || kdf.p_cost > MAX_KDF_P
     {
@@ -55,6 +66,10 @@ pub fn check_kdf_limits(kdf: Kdf) -> Result<(), Error> {
             m_cost: kdf.m_cost,
             t_cost: kdf.t_cost,
             p_cost: kdf.p_cost,
+            ceiling_m: MAX_KDF_M,
+            ceiling_t: MAX_KDF_T,
+            ceiling_p: MAX_KDF_P,
+            format: "KSV2",
         });
     }
     Ok(())
@@ -284,6 +299,19 @@ mod tests {
         let mut other_core = [0u8; CORE_LEN];
         other_core[40] = 9;
         assert!(unwrap(&k.keystore, &nonce_bytes, &wrapped, &other_core).is_none());
+    }
+
+    /// The bug this test exists for: KSV2's default cost (256 MiB) was checked
+    /// against KSV1's frozen ceiling (64 MiB), so sealing with a password — the
+    /// most ordinary thing the format does — was refused by its own reader.
+    #[test]
+    fn the_default_ksv2_cost_is_inside_the_ksv2_ceiling() {
+        let cost = crate::v2::container::ksv2_kdf();
+        assert!(
+            cost.m_cost > crate::vault::MAX_KDF_M,
+            "KSV2's default must be stronger than KSV1's ceiling, or there was no point"
+        );
+        assert!(check_kdf_limits(cost).is_ok());
     }
 
     #[test]

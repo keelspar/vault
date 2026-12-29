@@ -56,10 +56,20 @@ pub enum Error {
     /// A well-formed key that simply is not one of this container's recipients.
     WrongKey(String),
     /// The container asks for Argon2 parameters this build will not run.
+    ///
+    /// The ceiling is per format and travels with the error, because the two
+    /// formats do not share one: KSV1's is frozen at 64 MiB so that containers
+    /// written today still open in ten years on a smaller machine, while KSV2
+    /// is allowed up to 1 GiB because it was designed around a 256 MiB default.
+    /// A refusal that does not say which ceiling applied looks arbitrary.
     KdfLimits {
         m_cost: u32,
         t_cost: u32,
         p_cost: u32,
+        ceiling_m: u32,
+        ceiling_t: u32,
+        ceiling_p: u32,
+        format: &'static str,
     },
     Aead,
 }
@@ -90,11 +100,15 @@ impl fmt::Display for Error {
                 m_cost,
                 t_cost,
                 p_cost,
+                ceiling_m,
+                ceiling_t,
+                ceiling_p,
+                format,
             } => write!(
                 f,
                 "this container asks for Argon2 parameters this build refuses \
-                 (m={m_cost} KiB, t={t_cost}, p={p_cost}; this build allows \
-                 m<={MAX_KDF_M} KiB, t<={MAX_KDF_T}, p<={MAX_KDF_P}) — a container sealed by ksv \
+                 (m={m_cost} KiB, t={t_cost}, p={p_cost}; {format} allows \
+                 m<={ceiling_m} KiB, t<={ceiling_t}, p<={ceiling_p}) — a container sealed by ksv \
                  never asks for more, so this file is damaged or hostile"
             ),
             Error::Aead => write!(f, "authentication failed: wrong key or modified data"),
@@ -203,6 +217,10 @@ fn check_kdf(kdf: Kdf) -> Result<(), Error> {
             m_cost: kdf.m_cost,
             t_cost: kdf.t_cost,
             p_cost: kdf.p_cost,
+            ceiling_m: MAX_KDF_M,
+            ceiling_t: MAX_KDF_T,
+            ceiling_p: MAX_KDF_P,
+            format: "KSV1",
         });
     }
     Ok(())

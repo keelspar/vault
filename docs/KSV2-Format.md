@@ -210,6 +210,24 @@ patched into the marker at the end of each shard.
   opening the file.
 - Defaults on write: `m = 262144` KiB (256 MiB), `t = 3`, `p = 1`, `chunk_len = 64 KiB`.
 
+## Argon2id limits are per format
+
+The parameters in the header are chosen by whoever sealed the file, and the
+person who pays for them is whoever opens it — so every reader imposes a
+ceiling. KSV1's ceiling is 64 MiB and is frozen: it is the number the format was
+designed around, and raising it would stop old containers opening on small
+machines. KSV2's default is 256 MiB, so its ceiling has to be above that: it is
+**1 GiB, t ≤ 16, p ≤ 16**.
+
+| | KSV1 | KSV2 |
+|---|---|---|
+| default | 19 MiB, t=2, p=1 | 256 MiB, t=3, p=1 |
+| ceiling enforced on read | 64 MiB | 1 GiB |
+
+A container is refused, not clamped, when it asks for more — and the refusal
+names the ceiling that applied, because "this file is damaged or hostile" with
+no numbers in it is a message that teaches nobody anything.
+
 ## Keys on disk
 
 ```

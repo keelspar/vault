@@ -9,8 +9,8 @@ will drag the file onto something. That is the whole reason this exists.
 ## What it is not
 
 It is not a second implementation of the format. Every byte encrypted in the
-window goes through the same `ksv::seal` and `ksv::open` that the console binary
-calls — the same Argon2 parameters, the same XChaCha20-Poly1305, the same
+window goes through the same `ksv::seal`/`ksv::open` and
+`ksv::v2::container::seal`/`open` that the console binary calls — the same Argon2 parameters, the same XChaCha20-Poly1305, the same
 Reed–Solomon geometry, the same error values. A file sealed in the window opens
 with `ksv open`, and the other way round. There is one container format in this
 repository and one place where it is implemented.
@@ -75,11 +75,53 @@ one that has a second message glued to it, is an error rather than a shorter
 message: guessing at a damaged paste would decrypt something the sender did not
 send.
 
+## What the window does about security
+
+Every control that could be misunderstood says what it does when you hover over
+it — the password field, the geometry sliders, the overwrite box, the format
+switch, the small `copy`/`paste` buttons. The tooltips are not decoration: the
+one setting that matters most, **KSV2**, is off in most people's mental model of
+"the file gets encrypted either way".
+
+- **KSV2 by default.** Argon2id at 256 MiB / t=3 / p=1 with HKDF-separated
+  subkeys, an authenticated header and a 128-bit commitment, against KSV1's
+  19 MiB and one key for everything. An attacker who steals the container pays
+  256 MiB of memory and three passes for *each* guess instead of 19 MiB and two.
+  The checkbox writes KSV1 for the one case that needs it: an older `ksv` that
+  predates the format. KSV2 is a draft and will change before 0.2.0 — the
+  tooltip says so rather than letting a checkbox imply otherwise.
+- **A weak password is refused, not merely noted.** Below 12 characters, a
+  dictionary word (`password1234` included), a single repeated character or a
+  straight run, the window states the reason and offers "Encrypt anyway". These
+  files are usually the only copy, and a green success line under "that password
+  is short" reads as approval. The meter next to the field shows a rough bit
+  count and says how it got there.
+- **Plaintext lands on disk private and complete.** Decrypted output is created
+  with mode `0600` at `open(2)` time — not chmod-ed afterwards, which would leave
+  a readable window — written to a temporary file in the same directory, flushed,
+  and renamed into place. A crash mid-write cannot leave half a document, and a
+  symlink at the destination is refused instead of being written through.
+- **The same path is refused on both ends.** An output equal to the input would
+  destroy the source, so it is checked by canonical path before any work starts.
+- **Secrets expire.** The password and the plaintext are wiped when the window
+  closes, after five minutes without input, on **Lock now**, and — the default —
+  after every successful operation. A revealed password hides itself after 30
+  seconds; a generated one after two minutes, because it is meant to be written
+  down.
+- **Verify only writes nothing.** It decrypts into a sink and throws the result
+  away, so "is this backup still good?" never leaves a decrypted copy in the
+  home directory.
+
+What it still does not do: run the work on a worker thread (the window is busy
+while sealing), keep the password in a keychain, or offer `repair`/`shred` —
+those stay in the console, where they are easier to verify.
+
 ## Limits, stated plainly
 
-- **The whole file is read into memory (peak about 6x its size), and files over 1 GB are refused** with a message
-  pointing at the console binary. The limit is checked while reading, not from the file size
-  beforehand, so a file that grows mid-read cannot exhaust memory.
+- **KSV2 files are streamed; KSV1 files are read whole.** One stripe is in memory at a time
+  (512 KiB at the defaults) whatever the file weighs, so the streaming path has no size limit
+  worth naming. KSV1 predates streaming, so its path still holds the file (peak about 6x its
+  size) and refuses anything over 1 GB with a message pointing at the console binary.
 - **The window freezes while it works.** A large file or a slow Argon2 unlock
   blocks the UI for a second or two. There is no worker thread yet.
 - **No file picker on Linux.** Dragging a file onto the window, or pasting its path, is how it
