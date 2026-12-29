@@ -19,7 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS lives in the `macos` job below, for the reason written there.
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Rust toolchain
@@ -41,22 +42,6 @@ jobs:
       - name: Self-test the CLI
         run: cargo run --release --locked --bin ksv -- --selftest
 
-      # One macOS runner per run: the window is checked here rather than in a
-      # second macOS job. Same steps as `gui`, on the only macOS machine this run
-      # is allowed to have.
-      - name: Window build dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: brew install xkbcommon 2>/dev/null || true
-      - name: Build the window (macOS)
-        if: runner.os == 'macOS'
-        run: cargo build --release --features gui --locked
-      - name: Test with the window compiled in (macOS)
-        if: runner.os == 'macOS'
-        run: cargo test --release --features gui --locked
-      - name: Self-test the window binary (macOS)
-        if: runner.os == 'macOS'
-        run: cargo run --release --features gui --locked --bin ksv-gui -- --selftest
-
       - name: Smoke test the CLI
         shell: bash
         run: |
@@ -66,6 +51,49 @@ jobs:
           head -c 200000 /dev/urandom > sample.bin 2>/dev/null || python3 -c "import os;open('sample.bin','wb').write(os.urandom(200000))"
           $BIN seal sample.bin -o sample.ksv -p ci --k 8 --parity 3 --fast-kdf
           $BIN shred sample.ksv -o damaged.ksv --count 3 --seed 7
+          $BIN repair damaged.ksv -o healed.ksv
+          $BIN open healed.ksv -o restored.bin -p ci
+          cmp sample.bin restored.bin
+
+  # macOS gets its own job, and not on every push.
+  #
+  # This account has one hosted macOS runner at a time. A release builds two
+  # apple targets plus the window on that runner, so a push to `main` made in the
+  # same minute as a tag produces a macOS job that waits in the queue for fifteen
+  # minutes and is then cancelled — which paints main red for no reason at all
+  # (run 52452677084 is exactly this). Pull requests and manual runs still get the
+  # full macOS check, and every tagged release builds and self-tests the window
+  # for both apple architectures, so a macOS break cannot reach users unseen.
+  macos:
+    name: test (macOS, window included)
+    runs-on: macos-latest
+    if: github.event_name != 'push'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Window build dependencies
+        run: brew install xkbcommon 2>/dev/null || true
+      - name: Build the window
+        run: cargo build --release --features gui --locked
+      - name: Test with the window compiled in
+        run: cargo test --release --features gui --locked
+      - name: Self-test the window binary
+        run: cargo run --release --features gui --locked --bin ksv-gui -- --selftest
+      - name: Smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=target/release/ksv
+          head -c 200000 /dev/urandom > sample.bin
+          $BIN seal sample.bin -o sample.ksv -p ci --k 8 --parity 3 --fast-kdf --progress
+          $BIN armor sample.ksv -o sample.asc
+          $BIN dearmor sample.asc -o back.ksv
+          $BIN shred back.ksv -o damaged.ksv --count 3 --seed 7
           $BIN repair damaged.ksv -o healed.ksv
           $BIN open healed.ksv -o restored.bin -p ci
           cmp sample.bin restored.bin
