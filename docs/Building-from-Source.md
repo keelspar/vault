@@ -163,10 +163,10 @@ cargo package --allow-dirty --no-verify
 The published crate is the library plus the `ksv` binary; the published package name is
 `keelspar`, the library and binary are both named `ksv`.
 
-Because `0.1.0-beta.4` is a pre-release, installing it requires the explicit version:
+`0.1.0` is not a pre-release, so crates.io will install it without being told a version:
 
 ```bash
-cargo install keelspar --version 0.1.0-beta.4
+cargo install keelspar
 ```
 
 ## Code layout

@@ -196,7 +196,7 @@ hardening doing its job. Reuse one container for many small files by packing the
 archive first.
 
 **`cargo install keelspar` installs nothing.**
-`0.1.0-beta.4` is a pre-release and cargo skips pre-releases by design:
+`0.1.0` is a pre-release and cargo skips pre-releases by design:
 
 ```bash
 cargo install keelspar --version 0.1.0-beta.2

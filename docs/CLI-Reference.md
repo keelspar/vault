@@ -394,7 +394,7 @@ The only command that touches a network, and it never runs on its own.
 ksv self-update --check     # print the newest release, change nothing
 ksv self-update             # download and verify, install nothing
 ksv self-update --yes       # verify, then replace this binary
-ksv self-update --to v0.1.0-beta.4 --yes   # pin a release
+ksv self-update --to v0.1.0 --yes   # pin a release
 ```
 
 | Option | Meaning |
@@ -476,7 +476,7 @@ Exit `0` means yes. It is also run in CI on every platform, against the packaged
 ## `ksv --version` / `-V`
 
 ```
-ksv 0.1.0-beta.4
+ksv 0.1.0
 ```
 
 The string to quote in every bug report.

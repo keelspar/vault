@@ -119,7 +119,7 @@ looking".
 
 ## Beta warning
 
-Version 0.1.0-beta.4 has **not been audited**. Treat it as a working, tested prototype:
+Version 0.1.0 has **not been audited**. Treat it as a working, tested prototype:
 
 - keep another copy of anything you cannot afford to lose, in a different format;
 - do not deploy it as the only protection for other people's data;

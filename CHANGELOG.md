@@ -5,49 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html), with pre-1.0 breaking changes
 incrementing the minor version.
 
-## Unreleased — the window, hardened
+## [0.1.0] — 2026-12-26
 
-### Fixed
+First release that is not a beta. The container format (KSV1) is unchanged since
+`0.1.0-beta.3`: a file sealed with any beta opens here, and a file sealed here opens with any
+beta. The KDF limits, the exit codes and the MSRV (1.88) are unchanged too.
 
-- **KSV2 could not be sealed with a password.** Its default cost (Argon2id
-  256 MiB) was checked against KSV1's frozen ceiling (64 MiB), so
-  `ksv seal --ksv2 -p …` was refused by its own reader — the most ordinary thing
-  the format does. Every other KSV2 test passed `--fast-kdf`, which is exactly
-  why nothing caught it. KSV2 now has its own ceiling (1 GiB, documented), KSV1's
-  is untouched, and there is a test that seals at the default cost.
-
-### Changed (window)
-
-- **KSV2 is what the window writes.** 256 MiB Argon2id instead of 19, HKDF
-  subkeys, authenticated header, streaming files with constant memory. The
-  checkbox writes KSV1 for older consoles, and says that KSV2 is a draft.
-- **Tooltips on every control that could be misunderstood** — password fields,
-  reveal, generate, geometry, format, overwrite, copy/paste, the tabs and the
-  status bar. They explain what happens, not what the button is called.
-- **A password policy, in the library with tests** (`ksv::policy`): below 12
-  characters, a dictionary word (with trailing digits stripped), a repeated
-  character or a straight run is refused with a reason, and an "Encrypt anyway"
-  box that resets itself after a lock. A bit-count meter with its reasoning.
-- **Files are streamed** (KSV2) instead of read whole; the 1 GB cap now applies
-  only to the KSV1 path, which cannot stream.
-- **Plaintext is written atomically and privately** (`ksv::output::write_atomic`):
-  temporary file beside the destination, `0600` at create time, fsync, rename;
-  a symlink at the destination is refused, an output path equal to the input is
-  refused.
-- **Secrets expire:** idle lock after five minutes without input, a "Lock now"
-  button, revealed passwords hide themselves (30 s, 120 s for a generated one),
-  and the password is wiped after each successful operation by default.
-- **Opening never trusts the format checkbox**: the format is sniffed from the
-  file, armoured or not, so a KSV1 file opens with "KSV2" ticked.
-
-### Added
-
-- `ksv::policy` — password judgement, tested (10 tests).
-- `ksv::output::{write_atomic, refers_to_same_file, Sink}` — tested (6 tests).
-- `ksv-gui --selftest` now exercises both formats, the policy, armour and the
-  atomic write, which is the only place the window runs on Windows and macOS.
-
-## [Unreleased]
+What is new is a second format — **KSV2, experimental**, opt-in on the console with `--ksv2` —
+and a window rebuilt around it. KSV2 is not covered by the format promise above: it is a draft,
+it may change before `0.2.0`, and containers written today will stop opening when it does. KSV1
+remains what `ksv seal` writes unless you ask otherwise.
 
 ### Added — KSV2 (draft, behind `--ksv2`)
 
@@ -112,7 +79,6 @@ container, the KDF limits or the MSRV.
 - `seal` and `open` now call the new `seal_with`/`open_with` library entry points, which take
   a phase callback; `seal`/`open` remain the same functions they were, as thin wrappers.
 
-
 ### Added (later in the beta.3 cycle)
 
 - **`ksv verify`** — the question a backup tool is asked most, answered without side effects:
@@ -135,7 +101,47 @@ container, the KDF limits or the MSRV.
 - **`packaging/`** — a `.desktop` entry, a man page (`docs/ksv.1`), and winget/Scoop/Homebrew
   manifests with the archive layout they have to match.
 
-### Changed
+### Changed (the window)
+
+- **KSV2 is what the window writes.** 256 MiB Argon2id instead of 19, HKDF
+  subkeys, authenticated header, streaming files with constant memory. The
+  checkbox writes KSV1 for older consoles, and says that KSV2 is a draft.
+- **Tooltips on every control that could be misunderstood** — password fields,
+  reveal, generate, geometry, format, overwrite, copy/paste, the tabs and the
+  status bar. They explain what happens, not what the button is called.
+- **A password policy, in the library with tests** (`ksv::policy`): below 12
+  characters, a dictionary word (with trailing digits stripped), a repeated
+  character or a straight run is refused with a reason, and an "Encrypt anyway"
+  box that resets itself after a lock. A bit-count meter with its reasoning.
+- **Files are streamed** (KSV2) instead of read whole; the 1 GB cap now applies
+  only to the KSV1 path, which cannot stream.
+- **Plaintext is written atomically and privately** (`ksv::output::write_atomic`):
+  temporary file beside the destination, `0600` at create time, fsync, rename;
+  a symlink at the destination is refused, an output path equal to the input is
+  refused.
+- **Secrets expire:** idle lock after five minutes without input, a "Lock now"
+  button, revealed passwords hide themselves (30 s, 120 s for a generated one),
+  and the password is wiped after each successful operation by default.
+- **Opening never trusts the format checkbox**: the format is sniffed from the
+  file, armoured or not, so a KSV1 file opens with "KSV2" ticked.
+
+### Added (library, for the window)
+
+- `ksv::policy` — password judgement, tested (10 tests).
+- `ksv::output::{write_atomic, refers_to_same_file, Sink}` — tested (6 tests).
+- `ksv-gui --selftest` now exercises both formats, the policy, armour and the
+  atomic write, which is the only place the window runs on Windows and macOS.
+
+### Fixed (KSV2 password mode)
+
+- **KSV2 could not be sealed with a password.** Its default cost (Argon2id
+  256 MiB) was checked against KSV1's frozen ceiling (64 MiB), so
+  `ksv seal --ksv2 -p …` was refused by its own reader — the most ordinary thing
+  the format does. Every other KSV2 test passed `--fast-kdf`, which is exactly
+  why nothing caught it. KSV2 now has its own ceiling (1 GiB, documented), KSV1's
+  is untouched, and there is a test that seals at the default cost.
+
+### Changed (earlier in the cycle)
 
 - **Outputs are written atomically.** Every file `ksv` writes now goes to a sibling temporary
   file, is flushed with `fsync`, and is renamed into place; the directory entry is flushed too.
@@ -143,7 +149,7 @@ container, the KDF limits or the MSRV.
   output. A failed run now leaves the previous file exactly as it was and no temporary behind.
 - `open` requires `-o` *or* `--stdout`; the error now says which.
 
-### Fixed
+### Fixed (earlier in the cycle)
 
 - `verify`/`inspect` on a container with missing shards used to report the geometry only; the
   `--json` report now carries `missing` as a real array.
@@ -160,6 +166,7 @@ container, the KDF limits or the MSRV.
   pinned by a test now.
 - **zbus 5.19.1** (RUSTSEC-2026-0724): a message with an unknown header field could cut a
   program off from D-Bus. It arrives through the Linux window's accessibility stack.
+
 
 ## [0.1.0-beta.3] — 2026-12-26
 

@@ -1942,7 +1942,7 @@ dependencies = [
 
 [[package]]
 name = "keelspar"
-version = "0.1.0-beta.4"
+version = "0.1.0"
 dependencies = [
  "argon2",
  "base64",

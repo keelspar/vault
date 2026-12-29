@@ -7,7 +7,7 @@ with systematic Reed–Solomon over GF(256). Any `k` of `n` shards restore the f
 byte, and `repair` rebuilds the missing shards **without the password**, because it only
 ever touches ciphertext.
 
-- Version: **0.1.0-beta.4** · Container format: **KSV1** · License: **Apache-2.0**
+- Version: **0.1.0** · Container format: **KSV1** · License: **Apache-2.0**
 - Binaries: [releases](https://github.com/keelspar/vault/releases)
 - Source: [github.com/keelspar/vault](https://github.com/keelspar/vault)
 

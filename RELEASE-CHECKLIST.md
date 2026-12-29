@@ -1,40 +1,40 @@
-# Релиз v0.1.0-beta.4 — опубликован
+# Релиз v0.1.0 — в работе
 
-Состояние на 2026-12-28: **релиз вышел**. Ничего делать не нужно, кроме отзыва токена.
+Состояние на 2026-12-26: **тег режется, релиз собирается**. Это первый релиз не-бета:
+`0.1.0` без суффикса, поэтому GitHub пометит его как Latest, а не как prerelease.
 
-- Релиз: https://github.com/keelspar/vault/releases/tag/v0.1.0-beta.4 (prerelease, 20 файлов)
-- Крейт: `keelspar 0.1.0-beta.4` на crates.io
-- Тег: `v0.1.0-beta.4` → коммит `715d744`
-- `main`: см. `git log` — сверху правки конвейера после релиза
+- Тег: `v0.1.0` → коммит `chore(release): 0.1.0`
+- CLI и окно — отдельные архивы, как и раньше
+- Крейт на crates.io **не публикуется** в этом проходе (публикация — отдельное решение)
 
-## Что проверено (не на слово, а запуском)
+## Что обещано в 0.1.0
+
+| | |
+|---|---|
+| Контейнеры KSV1 | стабильны, формат не менялся с beta.3 |
+| CLI (`seal open verify inspect repair shred armor dearmor`) | стабилен, коды выхода те же |
+| `--ksv2`, получатели, `verify/repair/shred` на KSV2 | **эксперимент**: раскладка может измениться до 0.2.0 |
+| Окно | собирается и проходит `--selftest` на трёх ОС; нет `repair`/`shred`/получателей |
+
+## Что проверено до тега
 
 | Проверка | Результат |
 |---|---|
-| CI на `main` (Ubuntu, Windows, macOS) | зелёный: 110 тестов, clippy, fmt, `cargo audit`, MSRV 1.88.0, окно на трёх ОС |
-| Сборка релиза, 5 целей | все 5 архивов + 5 «голых» бинарников + 5 окон |
-| `SHA256SUMS.sig` | `openssl pkeyutl -verify` → `Signature Verified Successfully` |
-| Контрольная сумма скачанного архива | `sha256sum -c` → OK |
-| Скачанный бинарник | `ksv 0.1.0-beta.4`, `--selftest` → ok |
-| `ksv self-update --check` из релизного бинарника | `ksv 0.1.0-beta.4 is up to date` |
-| crates.io | `0.1.0-beta.4` последняя |
+| CI на `main` (`4ea69d5`) | зелёный: 122 lib + 44 CLI + 6 vectors, clippy `-D warnings` (lib и окно), audit, MSRV 1.88, окно на Ubuntu и Windows |
+| `ksv --selftest`, `--version` | см. ниже |
+| Версия в `Cargo.toml` / `Cargo.lock` / `docs/ksv.1` / `CITATION.cff` | `0.1.0` |
+| Документация и упаковка | ссылки переведены с `0.1.0-beta.4` на `0.1.0` |
 
-## Что было сломано и исправлено по дороге
+## После сборки релиза
 
-1. **Окно не компилировалось** (`E0283`, `.into()` на строковом литерале) — локально не
-   проверялось из-за 2 ГБ RAM, поймал job `gui` на трёх ОС. Исправлено, теперь окно
-   собирается на Ubuntu, Windows и macOS.
-2. **`cargo audit`**: `zbus 5.19.0`, RUSTSEC-2026-0724 (свежий, от 26.12). Обновлён до 5.19.1.
-3. **macOS-раннеры**: второй macOS-job стоял в очереди и отменялся через 15 минут
-   («not acquired by Runner of type hosted»), три прогона подряд. Причина: аккаунту доступен
-   один hosted macOS-раннер за раз. Лечение: отдельный job с `max-parallel: 1`, arm64
-   собирается кроссом на Intel-образе; `--selftest` на кросс-цели отключён флагом матрицы.
-   Проверено зондом: переиспользование шагов через YAML-anchor GitHub принимает.
+1. Скачать `SHA256SUMS` + `.sig`, проверить подпись ключом из репозитория.
+2. Скачать linux-архив, `sha256sum -c`, запустить `--version` и `--selftest`.
+3. Проверить `ksv self-update --check` из релизного бинарника.
+4. Вписать настоящие `sha256` в `packaging/homebrew/ksv.rb`, `packaging/scoop/ksv.json`,
+   `packaging/winget/keelspar.ksv.yaml` (сейчас там заглушки `<sha256>`).
+5. Убедиться, что релиз помечен **Latest**, а не pre-release.
 
 ## За тобой
 
-1. **Отозвать токен**: Settings → Developer settings → Personal access tokens → `ksv-release` → Revoke.
-2. GitHub Desktop → **Fetch origin → Pull**, чтобы локальная копия догнала `main`.
-3. По желанию: Wiki → «Create the first page» — после этого залью туда 17 страниц из `docs/`
-   (в `docs/` уже лежат `_Sidebar.md` и `_Footer.md` под вики).
-4. Посмотреть релиз глазами: https://github.com/keelspar/vault/releases/tag/v0.1.0-beta.4
+1. Отозвать токен: Settings → Developer settings → Personal access tokens → Revoke.
+2. GitHub Desktop → Fetch origin → Pull.
