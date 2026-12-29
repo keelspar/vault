@@ -1689,3 +1689,33 @@ fn cli_ksv2_shred_repair_open() {
     );
     assert_eq!(std::fs::read(&out).unwrap(), data);
 }
+
+/// `ksv pubkey` recovers the public half from the secret file: losing the .pub
+/// is an inconvenience, not a new key.
+#[test]
+fn cli_pubkey_matches_the_generated_file() {
+    let dir = scratch("pubkey");
+    let key = dir.join("me.key");
+    let st = Command::new(ksv())
+        .args(["keygen", "-o"])
+        .arg(&key)
+        .output()
+        .unwrap();
+    assert!(st.status.success());
+
+    let st = Command::new(ksv())
+        .args(["pubkey"])
+        .arg(&key)
+        .arg("--quiet")
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    let printed = String::from_utf8(st.stdout).unwrap().trim().to_string();
+    let stored = std::fs::read_to_string(format!("{}.pub", key.display())).unwrap();
+    assert_eq!(printed, stored.trim());
+    assert!(printed.starts_with("ksvpub1"));
+}

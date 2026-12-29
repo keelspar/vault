@@ -23,6 +23,7 @@ USAGE:
            [--ksv2 [--chunk 65536] [--to <pub>]…]  # KSV2: HKDF subkeys, STREAM, PQ recipients
   ksv open <in.ksv> (-o <output> | --stdout) [password | --key <file>]
   ksv keygen [-o <ksv.key>]                # hybrid X25519 + ML-KEM-768 key pair
+  ksv pubkey <ksv.key>                     # print the public half again
   ksv armor <in.ksv> [-o <out.asc>]        # container -> paste-safe text
   ksv dearmor <in.asc> [-o <out.ksv>]      # paste-safe text -> container
   ksv verify <in.ksv> [password] [--quiet] [--json]
@@ -587,7 +588,11 @@ fn keygen(rest: &[String]) -> Result<(), Fail> {
     let fingerprint = sk.fingerprint();
 
     write_secret(&out, sk.to_text().as_bytes(), flag(rest, "--force"))?;
-    write_out(&pub_path, pk_line.as_bytes(), flag(rest, "--force"))?;
+    write_out(
+        &pub_path,
+        format!("{pk_line}\n").as_bytes(),
+        flag(rest, "--force"),
+    )?;
 
     if flag(rest, "--quiet") {
         return Ok(());
@@ -1149,13 +1154,13 @@ _ksv() {
     local cur prev
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local commands="seal open verify inspect repair shred armor dearmor keygen self-update completion export-icon help"
+    local commands="seal open verify inspect repair shred armor dearmor keygen pubkey self-update completion export-icon help"
     case "$prev" in
         -o|--out|--password-file|--to|--count|--seed|--k|--parity)
             _filedir 2>/dev/null || COMPREPLY=( $(compgen -f -- "$cur") ); return ;;
         -p|--password) return ;;
         completion) COMPREPLY=( $(compgen -W "bash zsh fish powershell" -- "$cur") ); return ;;
-        seal|open|verify|inspect|repair|shred|armor|dearmor|keygen)
+        seal|open|verify|inspect|repair|shred|armor|dearmor|keygen|pubkey)
             COMPREPLY=( $(compgen -f -- "$cur") ); return ;;
     esac
     if [[ "$cur" == -* ]]; then
@@ -1694,6 +1699,29 @@ fn run() -> Result<(), Fail> {
         // a container between its binary and its paste-safe form, for people who
         // sealed before deciding how to send the file.
         "keygen" => keygen(rest),
+
+        // `age-keygen -y` in this dialect: recover the public half from the
+        // secret file, so losing the .pub is an inconvenience and not a new key.
+        "pubkey" => {
+            check_opts("pubkey", rest, &["--json", "--quiet"])?;
+            let path = one_operand("pubkey", rest, &[])?;
+            let sk = load_secret_key(&path)?;
+            let line = sk.public().to_text()?;
+            if flag(rest, "--quiet") {
+                println!("{line}");
+                return Ok(());
+            }
+            if flag(rest, "--json") {
+                println!(
+                    "{{\"ok\":true,\"fingerprint\":\"{}\",\"public_key\":\"{line}\"}}",
+                    sk.fingerprint()
+                );
+                return Ok(());
+            }
+            println!("fingerprint  {}", sk.fingerprint());
+            println!("public key   {line}");
+            Ok(())
+        }
 
         "armor" => {
             check_opts("armor", rest, &["-o", "--out", "--force", "--dry-run"])?;

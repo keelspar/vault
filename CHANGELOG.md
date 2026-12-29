@@ -39,6 +39,8 @@ A second container format for anyone who asks for it. KSV1 stays the default and
   now produces honest bit rot on KSV2.
 - **`verify`, `repair`, `shred` and `inspect --json` work on KSV2.** `repair` counts shards
   *readable* rather than present, and says how many it rebuilt.
+- **`ksv pubkey <secret.key>`** — the public half again, so a lost `.pub` is an inconvenience
+  rather than a new key pair (`age-keygen -y` in this dialect).
 - `docs/KSV2-Format.md` now covers the key block, the recipient slot encoding, the key file
   formats and the CRC table, and lists what KSV2 deliberately does not do.
 
