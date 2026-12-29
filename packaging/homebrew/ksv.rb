@@ -2,7 +2,7 @@
 class Ksv < Formula
   desc "Encrypted container that survives losing shards"
   homepage "https://github.com/keelspar/vault"
-  version "0.1.3"
+  version "0.1.5"
   license "Apache-2.0"
 
   on_macos do
