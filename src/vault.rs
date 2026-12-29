@@ -9,7 +9,7 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
     Key, XChaCha20Poly1305, XNonce,
 };
-use rand::{rngs::OsRng, RngCore};
+
 use std::fmt;
 use zeroize::Zeroizing;
 
@@ -19,6 +19,21 @@ const AAD_WRAP: &[u8] = b"KEELSPAR-KSV1-WRAP";
 const AAD_KCV: &[u8] = b"KEELSPAR-KSV1-KEYID";
 const AAD_DATA: &[u8] = b"KEELSPAR-KSV1-DATA";
 const BODY_HEADER: usize = WRAP_NONCE_LEN + WRAPPED_DEK_LEN + WRAP_NONCE_LEN; // 96
+
+/// OS entropy.
+///
+/// `rand_core` 0.9 made operating-system randomness fallible — `OsRng`
+/// implements `TryRngCore`, not `RngCore` — so the call has to be able to say
+/// no. Nothing in a sealing tool is worth doing when the kernel cannot produce
+/// randomness: the salts, the nonces and the data key would all be guessable,
+/// and a container that opens for an attacker is worse than no container. So
+/// this stops, with a message that names the reason.
+pub(crate) fn os_random(buf: &mut [u8]) {
+    use rand::TryRngCore as _;
+    rand::rngs::OsRng
+        .try_fill_bytes(buf)
+        .expect("the operating system could not provide randomness");
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -196,8 +211,15 @@ fn derive_kek(password: &[u8], salt: &[u8; 16], kdf: Kdf) -> Result<Zeroizing<[u
     Ok(out)
 }
 
+/// A 24-byte nonce. `Array::from_slice` is deprecated in `hybrid-array` 0.4 —
+/// a slice of the wrong length used to be a panic inside the cipher; now the
+/// length is checked once, here, where the length is a constant.
+fn xnonce(bytes: &[u8]) -> XNonce {
+    XNonce::try_from(bytes).expect("every nonce in KSV1 is XCHACHA_NONCE_LEN bytes")
+}
+
 fn cipher(kek: &[u8; 32]) -> XChaCha20Poly1305 {
-    XChaCha20Poly1305::new(Key::from_slice(kek))
+    XChaCha20Poly1305::new(&Key::from(*kek))
 }
 
 fn key_id(kek: &[u8; 32]) -> [u8; 8] {
@@ -205,7 +227,7 @@ fn key_id(kek: &[u8; 32]) -> [u8; 8] {
     let zero_nonce = [0u8; 24];
     let tag = c
         .encrypt(
-            XNonce::from_slice(&zero_nonce),
+            &xnonce(&zero_nonce),
             Payload {
                 msg: &[],
                 aad: AAD_KCV,
@@ -254,20 +276,20 @@ pub fn seal_with(
     check_kdf(opt.kdf)?;
 
     let mut salt = [0u8; 16];
-    OsRng.fill_bytes(&mut salt);
+    os_random(&mut salt);
     phase("deriving the key");
     let kek = derive_kek(password, &salt, opt.kdf)?;
     let kid = key_id(&kek);
 
     let mut dek = Zeroizing::new([0u8; 32]);
-    OsRng.fill_bytes(dek.as_mut());
+    os_random(dek.as_mut());
 
     // wrap the data key under the password-derived key
     let mut wrap_nonce = [0u8; WRAP_NONCE_LEN];
-    OsRng.fill_bytes(&mut wrap_nonce);
+    os_random(&mut wrap_nonce);
     let wrapped = cipher(&kek)
         .encrypt(
-            XNonce::from_slice(&wrap_nonce),
+            &xnonce(&wrap_nonce),
             Payload {
                 msg: dek.as_ref(),
                 aad: AAD_WRAP,
@@ -279,12 +301,12 @@ pub fn seal_with(
     // encrypt the payload with the data key
     let pt_len = plain.len() as u64;
     let mut payload_nonce = [0u8; WRAP_NONCE_LEN];
-    OsRng.fill_bytes(&mut payload_nonce);
+    os_random(&mut payload_nonce);
     let aad = data_aad(opt.k, n, pt_len);
     phase("encrypting");
     let ct = cipher(&dek)
         .encrypt(
-            XNonce::from_slice(&payload_nonce),
+            &xnonce(&payload_nonce),
             Payload {
                 msg: plain,
                 aad: &aad,
@@ -563,7 +585,7 @@ pub fn open_with(
 
     let dek = cipher(&kek)
         .decrypt(
-            XNonce::from_slice(wrap_nonce),
+            &xnonce(wrap_nonce),
             Payload {
                 msg: wrapped,
                 aad: AAD_WRAP,
@@ -578,10 +600,7 @@ pub fn open_with(
 
     let aad = data_aad(k, t.n as usize, t.plaintext_len);
     let mut plain = cipher(&dek_arr)
-        .decrypt(
-            XNonce::from_slice(payload_nonce),
-            Payload { msg: ct, aad: &aad },
-        )
+        .decrypt(&xnonce(payload_nonce), Payload { msg: ct, aad: &aad })
         .map_err(|_| Error::Aead)?;
 
     let pt_len = t.plaintext_len as usize;
