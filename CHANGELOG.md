@@ -7,7 +7,26 @@ incrementing the minor version.
 
 ## [Unreleased]
 
-Nothing yet.
+### Added (the competitor parity pass)
+
+Everything here is a feature the neighbours already had — `age` and `gpg` for the text form,
+`borg` and `restic` and `7z` for the long-job ergonomics — added without touching the KSV1
+container, the KDF limits or the MSRV.
+
+- **`--progress`** on `seal`, `open`, `verify`, `repair` and `shred`: one redrawn line on
+  stderr (`[####----] 47% 1.2 GiB / 2.5 GiB ETA 3.1s writing`) with the phase name from the
+  library, refreshed at most every 120 ms and erased before the summary. Off unless stderr is
+  a terminal or the flag asks for it, and always off under `--quiet`/`--json`. New
+  `src/progress.rs` (60→66 lib tests) stays dependency-free like the rest of the crate.
+- **`--dry-run`** on `seal`, `open`, `repair`, `shred`, `armor` and `dearmor`:  runs the whole
+  operation — KDF, AEAD, shard coding — and skips only the write, so the exit code answers
+  *would this work?* rather than *did the disk accept it?*
+- **`ksv armor` / `ksv dearmor`** — the paste-safe form as its own command, so a container
+  sealed before you chose a transport can still be mailed. Round trip is byte-identical;
+  `dearmor` on a plain container is a usage error instead of a silent copy.
+- `seal` and `open` now call the new `seal_with`/`open_with` library entry points, which take
+  a phase callback; `seal`/`open` remain the same functions they were, as thin wrappers.
+
 
 ### Added (later in the beta.3 cycle)
 

@@ -227,6 +227,21 @@ fn data_aad(k: usize, n: usize, pt_len: u64) -> Vec<u8> {
 
 /// Encrypt and erasure-code `plain` into a KSV1 container.
 pub fn seal(plain: &[u8], password: &[u8], opt: &SealOptions) -> Result<Vec<u8>, Error> {
+    seal_with(plain, password, opt, &mut |_| {})
+}
+
+/// `seal`, reporting the phase it has entered.
+///
+/// The hook exists for the progress line: key derivation takes a second on a
+/// slow machine and coding shards takes several on a big file, and a command
+/// that prints nothing for ten seconds is a command people kill. It reports
+/// phase names only — bytes in, bytes out, nothing about the data.
+pub fn seal_with(
+    plain: &[u8],
+    password: &[u8],
+    opt: &SealOptions,
+    phase: &mut dyn FnMut(&'static str),
+) -> Result<Vec<u8>, Error> {
     if opt.k < 1 || opt.k > 200 {
         return Err(Error::BadParam("k must be 1..=200"));
     }
@@ -240,6 +255,7 @@ pub fn seal(plain: &[u8], password: &[u8], opt: &SealOptions) -> Result<Vec<u8>,
 
     let mut salt = [0u8; 16];
     OsRng.fill_bytes(&mut salt);
+    phase("deriving the key");
     let kek = derive_kek(password, &salt, opt.kdf)?;
     let kid = key_id(&kek);
 
@@ -265,6 +281,7 @@ pub fn seal(plain: &[u8], password: &[u8], opt: &SealOptions) -> Result<Vec<u8>,
     let mut payload_nonce = [0u8; WRAP_NONCE_LEN];
     OsRng.fill_bytes(&mut payload_nonce);
     let aad = data_aad(opt.k, n, pt_len);
+    phase("encrypting");
     let ct = cipher(&dek)
         .encrypt(
             XNonce::from_slice(&payload_nonce),
@@ -287,8 +304,10 @@ pub fn seal(plain: &[u8], password: &[u8], opt: &SealOptions) -> Result<Vec<u8>,
     let data_chunks: Vec<Vec<u8>> = (0..opt.k)
         .map(|i| body[i * shard_len..(i + 1) * shard_len].to_vec())
         .collect();
+    phase("coding shards");
     let chunks = rs::encode(&data_chunks, opt.parity);
 
+    phase("writing the container");
     let mut out = Vec::with_capacity(FP.len() + n * (MARKER_LEN + shard_len + 4));
     out.extend_from_slice(&FP);
     for (i, chunk) in chunks.iter().enumerate() {
@@ -487,6 +506,16 @@ pub fn inspect(buf: &[u8]) -> Result<Report, Error> {
 
 /// Decrypt a container, using any k surviving shards.
 pub fn open(buf: &[u8], password: &[u8]) -> Result<Vec<u8>, Error> {
+    open_with(buf, password, &mut |_| {})
+}
+
+/// `open`, reporting the phase it has entered. See [`seal_with`].
+pub fn open_with(
+    buf: &[u8],
+    password: &[u8],
+    phase: &mut dyn FnMut(&'static str),
+) -> Result<Vec<u8>, Error> {
+    phase("reading markers");
     let (t, shards, _) = load(buf)?;
     let k = t.k as usize;
     let present = (0..t.n as usize).filter(|&i| shards[i].is_some()).count();
@@ -526,6 +555,7 @@ pub fn open(buf: &[u8], password: &[u8]) -> Result<Vec<u8>, Error> {
         t_cost: t.kdf_t,
         p_cost: t.kdf_p,
     };
+    phase("deriving the key");
     let kek = derive_kek(password, &t.salt, kdf)?;
     if key_id(&kek) != t.key_id {
         return Err(Error::WrongPassword);

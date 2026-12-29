@@ -122,7 +122,8 @@ Two packages, two different jobs:
 - Optional compression before encryption (it must be before, or the redundancy leaks through
   the ciphertext length).
 - Windows shell integration and a macOS Quick Action.
-- Streaming verify with progress reporting for very large containers.
+- Streaming verify for very large containers. (`--progress` landed in beta.4; what is still
+  missing is a verify that does not need the whole container in memory.)
 
 ## Not planned
 

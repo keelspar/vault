@@ -15,6 +15,7 @@ pub mod format;
 pub mod gf;
 pub mod icon;
 pub mod output;
+pub mod progress;
 pub mod rs;
 pub mod suggest;
 pub mod vault;
@@ -23,4 +24,6 @@ pub mod vault;
 pub mod update;
 
 pub use armor::{armor, dearmor, ArmorError};
-pub use vault::{inspect, open, repair, seal, shred, Error, Kdf, Report, SealOptions};
+pub use vault::{
+    inspect, open, open_with, repair, seal, seal_with, shred, Error, Kdf, Report, SealOptions,
+};

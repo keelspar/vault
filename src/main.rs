@@ -7,7 +7,11 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use ksv::banner;
-use ksv::{armor, inspect, open, repair, seal, shred, Error, Kdf, Report, SealOptions};
+use ksv::progress::Progress;
+use ksv::{
+    armor, inspect, open, open_with, repair, seal, seal_with, shred, Error, Kdf, Report,
+    SealOptions,
+};
 use zeroize::Zeroizing;
 
 const USAGE: &str = "\
@@ -16,6 +20,8 @@ Keelspar Vault — self-healing encrypted container (KSV1)
 USAGE:
   ksv seal <input> -o <out.ksv> [password] [--k 8] [--parity 2] [--fast-kdf] [--armor]
   ksv open <in.ksv> (-o <output> | --stdout) [password]
+  ksv armor <in.ksv> [-o <out.asc>]        # container -> paste-safe text
+  ksv dearmor <in.asc> [-o <out.ksv>]      # paste-safe text -> container
   ksv verify <in.ksv> [password] [--quiet] [--json]
   ksv inspect <in.ksv> [--json] [--quiet]
   ksv repair <in.ksv> -o <out.ksv>
@@ -42,7 +48,9 @@ OPTIONS:
       --force        overwrite the output file if it already exists
       --json         machine-readable output (inspect, seal, open, verify)
       --stdout       write the plaintext to stdout instead of a file (open)
-      --quiet        no summary, only errors — for scripts (seal, open, verify)
+      --quiet        no summary, only errors — for scripts (seal, open, verify, inspect)
+      --progress     a progress line on stderr (on by default when stderr is a terminal)
+      --dry-run      do the work, report what would be written, write nothing
       --check        self-update: only report the latest release
       --yes          self-update: install the verified binary
       --to <tag>     self-update: pin a release instead of taking the latest
@@ -311,6 +319,52 @@ fn maybe_dearmor(raw: &[u8], name: &str) -> Result<Vec<u8>, Fail> {
 /// write left a file that looked like output and was not: exactly the "no
 /// partial success" the docs promise.
 fn write_out(path: &str, data: &[u8], force: bool) -> Result<(), Fail> {
+    write_out_with_progress(path, data, force, &mut Progress::new(false))
+}
+
+/// One megabyte at a time: big enough that the progress line costs nothing,
+/// small enough that a 4 GiB write reports four thousand times instead of once.
+const CHUNK: usize = 1 << 20;
+
+fn read_with_progress(path: &str, prog: &mut Progress) -> Result<Vec<u8>, Fail> {
+    let mut f = fs::File::open(path).map_err(|e| Fail::io(format!("read {path}: {e}")))?;
+    let total = f.metadata().map(|m| m.len()).unwrap_or(0);
+    prog.phase("reading");
+    let mut buf = Vec::with_capacity(total as usize);
+    let mut chunk = vec![0u8; CHUNK];
+    loop {
+        let n = f
+            .read(&mut chunk)
+            .map_err(|e| Fail::io(format!("read {path}: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        prog.set(buf.len() as u64, total);
+    }
+    Ok(buf)
+}
+
+fn write_all_progress(f: &mut fs::File, data: &[u8], prog: &mut Progress) -> Result<(), Fail> {
+    prog.phase("writing");
+    let total = data.len() as u64;
+    let mut done = 0usize;
+    while done < data.len() {
+        let end = (done + CHUNK).min(data.len());
+        f.write_all(&data[done..end])
+            .map_err(|e| Fail::io(format!("write: {e}")))?;
+        done = end;
+        prog.set(done as u64, total);
+    }
+    Ok(())
+}
+
+fn write_out_with_progress(
+    path: &str,
+    data: &[u8],
+    force: bool,
+    prog: &mut Progress,
+) -> Result<(), Fail> {
     let target = Path::new(path);
     let meta = fs::metadata(target);
     let exists = meta.is_ok();
@@ -344,8 +398,7 @@ fn write_out(path: &str, data: &[u8], force: bool) -> Result<(), Fail> {
             .open(&tmp)
             .map_err(|e| Fail::io(format!("write {}: {e}", tmp.display())))?;
         owner_only(&f, &tmp)?;
-        f.write_all(data)
-            .map_err(|e| Fail::io(format!("write {}: {e}", tmp.display())))?;
+        write_all_progress(&mut f, data, prog)?;
         f.sync_all()
             .map_err(|e| Fail::io(format!("fsync {}: {e}", tmp.display())))?;
         Ok(())
@@ -439,18 +492,7 @@ fn json_str(s: &str) -> String {
 
 /// Bytes as a human reads them: `1.4 GB`, `380 MB`.
 fn human(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
-    let mut v = bytes as f64;
-    let mut unit = 0;
-    while v >= 1024.0 && unit + 1 < UNITS.len() {
-        v /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{v:.1} {}", UNITS[unit])
-    }
+    ksv::progress::human(bytes)
 }
 
 /// Say how much memory a big file will want, before the system kills the process.
@@ -633,17 +675,17 @@ _ksv() {
     local cur prev
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local commands="seal open verify inspect repair shred self-update completion export-icon help"
+    local commands="seal open verify inspect repair shred armor dearmor self-update completion export-icon help"
     case "$prev" in
         -o|--out|--password-file|--to|--count|--seed|--k|--parity)
             _filedir 2>/dev/null || COMPREPLY=( $(compgen -f -- "$cur") ); return ;;
         -p|--password) return ;;
         completion) COMPREPLY=( $(compgen -W "bash zsh fish powershell" -- "$cur") ); return ;;
-        seal|open|verify|inspect|repair|shred)
+        seal|open|verify|inspect|repair|shred|armor|dearmor)
             COMPREPLY=( $(compgen -f -- "$cur") ); return ;;
     esac
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "--out --password --password-file --k --parity --fast-kdf --force --armor --json --stdout --quiet --check --yes --to --count --seed --version --help" -- "$cur") ); return
+        COMPREPLY=( $(compgen -W "--out --password --password-file --k --parity --fast-kdf --force --armor --json --stdout --quiet --progress --dry-run --check --yes --to --count --seed --version --help" -- "$cur") ); return
     fi
     COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
 }
@@ -808,6 +850,8 @@ fn run() -> Result<(), Fail> {
                     "--armor",
                     "--quiet",
                     "--json",
+                    "--progress",
+                    "--dry-run",
                 ],
             )?;
             let input = one_operand("seal", rest, &[])?;
@@ -831,9 +875,18 @@ fn run() -> Result<(), Fail> {
             ensure_writable(&out, rest)?;
 
             warn_if_large("seal", &input);
-            let plain = fs::read(&input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
+            let mut prog = Progress::auto(
+                flag(rest, "--progress"),
+                flag(rest, "--quiet") || flag(rest, "--json"),
+            );
+            let plain = read_with_progress(&input, &mut prog)?;
             let t0 = std::time::Instant::now();
-            let container = seal(&plain, pw.as_bytes(), &SealOptions { k, parity, kdf })?;
+            let container = seal_with(
+                &plain,
+                pw.as_bytes(),
+                &SealOptions { k, parity, kdf },
+                &mut |name| prog.phase(name),
+            )?;
             let dt = t0.elapsed();
             let container_len = container.len();
             let payload = if flag(rest, "--armor") {
@@ -841,7 +894,17 @@ fn run() -> Result<(), Fail> {
             } else {
                 container
             };
-            write_out(&out, &payload, flag(rest, "--force"))?;
+            if flag(rest, "--dry-run") {
+                prog.clear();
+                println!(
+                    "dry run: would write {out} ({} bytes, {} data + {parity} parity shards)",
+                    payload.len(),
+                    k
+                );
+                return Ok(());
+            }
+            write_out_with_progress(&out, &payload, flag(rest, "--force"), &mut prog)?;
+            prog.clear();
 
             if flag(rest, "--json") {
                 println!(
@@ -903,6 +966,8 @@ fn run() -> Result<(), Fail> {
                     "--stdout",
                     "--quiet",
                     "--json",
+                    "--progress",
+                    "--dry-run",
                 ],
             )?;
             let input = one_operand("open", rest, &[])?;
@@ -934,14 +999,29 @@ fn run() -> Result<(), Fail> {
             }
 
             warn_if_large("open", &input);
-            let raw = fs::read(&input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
+            let mut prog = Progress::auto(
+                flag(rest, "--progress"),
+                flag(rest, "--quiet") || flag(rest, "--json"),
+            );
+            let raw = read_with_progress(&input, &mut prog)?;
             let buf = maybe_dearmor(&raw, &input)?;
             let t0 = std::time::Instant::now();
-            let plain = open(&buf, pw.as_bytes())?;
+            let plain = open_with(&buf, pw.as_bytes(), &mut |name| prog.phase(name))?;
             let dt = t0.elapsed();
 
+            if flag(rest, "--dry-run") {
+                prog.clear();
+                match &out {
+                    Some(path) => {
+                        println!("dry run: would write {} bytes to {path}", plain.len())
+                    }
+                    None => println!("dry run: would write {} bytes to stdout", plain.len()),
+                }
+                return Ok(());
+            }
             if to_stdout {
                 // Bytes only: anything human goes to stderr so `| tar x` works.
+                prog.clear();
                 use std::io::Write as _;
                 let mut stdout = std::io::stdout().lock();
                 stdout
@@ -959,7 +1039,8 @@ fn run() -> Result<(), Fail> {
                 return Ok(());
             }
             let out = out.unwrap_or_default();
-            write_out(&out, &plain, flag(rest, "--force"))?;
+            write_out_with_progress(&out, &plain, flag(rest, "--force"), &mut prog)?;
+            prog.clear();
             if flag(rest, "--json") {
                 println!(
                     "{{\"ok\":true,\"input\":{},\"out\":{},\"plaintext_size\":{},\"ms\":{:.1}}}",
@@ -982,20 +1063,32 @@ fn run() -> Result<(), Fail> {
             check_opts(
                 "verify",
                 rest,
-                &["-p", "--password", "--password-file", "--json", "--quiet"],
+                &[
+                    "-p",
+                    "--password",
+                    "--password-file",
+                    "--json",
+                    "--quiet",
+                    "--progress",
+                ],
             )?;
             let input = one_operand("verify", rest, &[])?;
             let pw = Zeroizing::new(password("verify", rest)?);
             warn_if_large("verify", &input);
-            let raw = fs::read(&input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
+            let mut prog = Progress::auto(
+                flag(rest, "--progress"),
+                flag(rest, "--quiet") || flag(rest, "--json"),
+            );
+            let raw = read_with_progress(&input, &mut prog)?;
             let buf = maybe_dearmor(&raw, &input)?;
             let report = inspect(&buf)?;
             let t0 = std::time::Instant::now();
             // The plaintext is decrypted in memory and dropped: this is the
             // question "is my backup still good?" and it must not answer by
             // leaving a decrypted copy on the disk.
-            let plain = open(&buf, pw.as_bytes())?;
+            let plain = open_with(&buf, pw.as_bytes(), &mut |name| prog.phase(name))?;
             let dt = t0.elapsed();
+            prog.clear();
             let size = plain.len();
             drop(plain);
 
@@ -1051,6 +1144,53 @@ fn run() -> Result<(), Fail> {
             Ok(())
         }
 
+        // `age -a` / `age -d` without the ceremony: two commands that only move
+        // a container between its binary and its paste-safe form, for people who
+        // sealed before deciding how to send the file.
+        "armor" => {
+            check_opts("armor", rest, &["-o", "--out", "--force", "--dry-run"])?;
+            let input = one_operand("armor", rest, &[])?;
+            let out = arg_val(rest, "-o", "--out").unwrap_or_else(|| format!("{input}.asc"));
+            refuse_in_place("armor", &input, &out)?;
+            ensure_writable(&out, rest)?;
+            let raw = fs::read(&input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
+            let container = maybe_dearmor(&raw, &input)?;
+            let text = armor::armor(&container);
+            if flag(rest, "--dry-run") {
+                println!("dry run: would write {out} ({} bytes of text)", text.len());
+                return Ok(());
+            }
+            write_out(&out, text.as_bytes(), flag(rest, "--force"))?;
+            println!("armoured  {input}  ->  {out}");
+            println!("  container      {} bytes", container.len());
+            println!("  text           {} bytes, paste-safe", text.len());
+            Ok(())
+        }
+
+        "dearmor" => {
+            check_opts("dearmor", rest, &["-o", "--out", "--force", "--dry-run"])?;
+            let input = one_operand("dearmor", rest, &[])?;
+            let out = arg_val(rest, "-o", "--out").unwrap_or_else(|| format!("{input}.ksv"));
+            refuse_in_place("dearmor", &input, &out)?;
+            ensure_writable(&out, rest)?;
+            let raw = fs::read(&input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
+            if !armor::is_armored(&raw) {
+                return Err(Fail::usage(format!(
+                    "dearmor: {input} is not armoured — it does not start with BEGIN KSV MESSAGE"
+                )));
+            }
+            let container =
+                armor::dearmor(&raw).map_err(|e| Fail::usage(format!("dearmor: {e}")))?;
+            if flag(rest, "--dry-run") {
+                println!("dry run: would write {out} ({} bytes)", container.len());
+                return Ok(());
+            }
+            write_out(&out, &container, flag(rest, "--force"))?;
+            println!("dearmoured  {input}  ->  {out}");
+            println!("  container      {} bytes", container.len());
+            Ok(())
+        }
+
         "inspect" => {
             check_opts("inspect", rest, &["--json", "--quiet"])?;
             let input = one_operand("inspect", rest, &[])?;
@@ -1103,17 +1243,34 @@ fn run() -> Result<(), Fail> {
         }
 
         "repair" => {
-            check_opts("repair", rest, &["-o", "--out", "--force"])?;
+            check_opts(
+                "repair",
+                rest,
+                &["-o", "--out", "--force", "--progress", "--dry-run"],
+            )?;
             let input = one_operand("repair", rest, &[])?;
             let out =
                 arg_val(rest, "-o", "--out").ok_or_else(|| Fail::usage("repair: missing -o"))?;
             refuse_in_place("repair", &input, &out)?;
             ensure_writable(&out, rest)?;
-            let buf = fs::read(&input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
+            let mut prog = Progress::auto(flag(rest, "--progress"), false);
+            let buf = read_with_progress(&input, &mut prog)?;
             let before = inspect(&buf)?;
+            prog.phase("repairing");
             let fixed = repair(&buf)?;
             let after = inspect(&fixed)?;
-            write_out(&out, &fixed, flag(rest, "--force"))?;
+            if flag(rest, "--dry-run") {
+                prog.clear();
+                println!(
+                    "dry run: would write {out} ({} bytes, {} -> {} shards present)",
+                    fixed.len(),
+                    before.present.len(),
+                    after.present.len()
+                );
+                return Ok(());
+            }
+            write_out_with_progress(&out, &fixed, flag(rest, "--force"), &mut prog)?;
+            prog.clear();
             println!("repaired  {}  ->  {}", input, out);
             println!(
                 "  before       {}/{} shards present",
@@ -1133,7 +1290,15 @@ fn run() -> Result<(), Fail> {
             check_opts(
                 "shred",
                 rest,
-                &["-o", "--out", "--count", "--seed", "--force"],
+                &[
+                    "-o",
+                    "--out",
+                    "--count",
+                    "--seed",
+                    "--force",
+                    "--progress",
+                    "--dry-run",
+                ],
             )?;
             let input = one_operand("shred", rest, &[])?;
             let out =
@@ -1153,13 +1318,21 @@ fn run() -> Result<(), Fail> {
             }
             refuse_in_place("shred", &input, &out)?;
             ensure_writable(&out, rest)?;
-            let buf = fs::read(&input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
+            let mut prog = Progress::auto(flag(rest, "--progress"), false);
+            let buf = read_with_progress(&input, &mut prog)?;
             // Destroying what is not there is a no-op that must not read as
             // success: `--count 999999` on a 10-shard container used to print
             // "shredded 999999 shard(s)".
             let present = inspect(&buf)?.present.len();
+            prog.phase("destroying shards");
             let damaged = shred(&buf, count, seed);
-            write_out(&out, &damaged, flag(rest, "--force"))?;
+            if flag(rest, "--dry-run") {
+                prog.clear();
+                println!("dry run: would write {out} with {count} of {present} shard(s) destroyed");
+                return Ok(());
+            }
+            write_out_with_progress(&out, &damaged, flag(rest, "--force"), &mut prog)?;
+            prog.clear();
             println!(
                 "shredded {} of {present} shard(s) at seed {seed}  ->  {out}",
                 count.min(present)

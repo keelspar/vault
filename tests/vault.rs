@@ -1204,3 +1204,150 @@ fn cli_inspect_quiet_speaks_only_in_exit_codes() {
     assert_eq!(gone.status.code(), Some(4));
     assert!(gone.stdout.is_empty());
 }
+
+/// `--dry-run` must be a promise, not a hint: nothing appears, and the exit
+/// code still says whether the work would have succeeded.
+#[test]
+fn cli_dry_run_writes_nothing() {
+    let dir = scratch("dry");
+    let c = make_container(&dir, 4, 2);
+    let target = dir.join("never.ksv");
+
+    for (args, name) in [
+        (vec!["shred".to_string()], "shred"),
+        (vec!["repair".to_string()], "repair"),
+    ] {
+        let out = Command::new(ksv())
+            .args(&args)
+            .arg(&c)
+            .arg("-o")
+            .arg(&target)
+            .arg("--dry-run")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            !target.exists(),
+            "{name} created {target:?} despite --dry-run"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("dry run"),
+            "{name} did not say it was a dry run"
+        );
+    }
+
+    let plain = dir.join("never.bin");
+    let out = Command::new(ksv())
+        .args(["open"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&plain)
+        .args(["-p", "pass", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(!plain.exists(), "open --dry-run wrote the plaintext");
+}
+
+/// `ksv armor` / `ksv dearmor` move a container between bytes and paste-safe
+/// text without touching the container itself.
+#[test]
+fn cli_armor_and_dearmor_round_trip() {
+    let dir = scratch("armor-cmd");
+    let c = make_container(&dir, 4, 1);
+    let text = dir.join("paste.asc");
+    let back = dir.join("back.ksv");
+
+    let st = Command::new(ksv())
+        .args(["armor"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&text)
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    let body = std::fs::read_to_string(&text).unwrap();
+    assert!(
+        body.starts_with("-----BEGIN KSV MESSAGE-----"),
+        "{body:.60}"
+    );
+
+    let st = Command::new(ksv())
+        .args(["dearmor"])
+        .arg(&text)
+        .arg("-o")
+        .arg(&back)
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    assert_eq!(std::fs::read(&back).unwrap(), std::fs::read(&c).unwrap());
+
+    // A container that is not armoured is a usage error, not a crash.
+    let st = Command::new(ksv())
+        .args(["dearmor"])
+        .arg(&c)
+        .arg("-o")
+        .arg(dir.join("nope.ksv"))
+        .output()
+        .unwrap();
+    assert_eq!(st.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&st.stderr).contains("not armoured"));
+}
+
+/// The progress line goes to stderr and never to stdout: a script reading the
+/// report must not receive carriage returns.
+#[test]
+fn cli_progress_stays_on_stderr() {
+    let dir = scratch("progress");
+    let input = dir.join("payload.bin");
+    std::fs::write(&input, payload(300_000)).unwrap();
+    let out = dir.join("payload.ksv");
+
+    let st = Command::new(ksv())
+        .arg("seal")
+        .arg(&input)
+        .arg("-o")
+        .arg(&out)
+        .args(["-p", "pass", "--fast-kdf", "--progress"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    let err = String::from_utf8_lossy(&st.stderr);
+    assert!(err.contains('\r'), "no progress was drawn: {err:?}");
+    assert!(
+        err.contains("coding shards") || err.contains("encrypting"),
+        "{err:?}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&st.stdout).contains('\r'),
+        "progress leaked into stdout"
+    );
+
+    // `--quiet` wins: no progress at all.
+    let quiet = Command::new(ksv())
+        .arg("seal")
+        .arg(&input)
+        .arg("-o")
+        .arg(dir.join("q.ksv"))
+        .args(["-p", "pass", "--fast-kdf", "--progress", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(quiet.status.success());
+    assert!(quiet.stderr.is_empty(), "{:?}", quiet.stderr);
+}

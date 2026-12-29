@@ -153,7 +153,7 @@ stolen file, which is what makes a stolen file uninteresting to guess at.
 design — name the version explicitly:
 
 ```bash
-cargo install keelspar --version 0.1.0-beta.3
+cargo install keelspar --version 0.1.0-beta.4
 ```
 
 Once the stable `0.1.0` is out, plain `cargo install keelspar` works.
@@ -176,8 +176,8 @@ cd vault && cargo build --release
 [release](https://github.com/keelspar/vault/releases). Verify, then run:
 
 ```bash
-curl -LO https://github.com/keelspar/vault/releases/download/v0.1.0-beta.3/ksv-0.1.0-beta.3-x86_64-unknown-linux-musl.tar.gz
-curl -LO https://github.com/keelspar/vault/releases/download/v0.1.0-beta.3/SHA256SUMS
+curl -LO https://github.com/keelspar/vault/releases/download/v0.1.0-beta.4/ksv-0.1.0-beta.4-x86_64-unknown-linux-musl.tar.gz
+curl -LO https://github.com/keelspar/vault/releases/download/v0.1.0-beta.4/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 

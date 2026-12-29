@@ -2,12 +2,15 @@
 
 ```
 ksv seal     <in>     -o <out.ksv> [password] [--k 8] [--parity 3] [--fast-kdf] [--armor]
-                      [--quiet] [--json]
+                      [--quiet] [--json] [--progress] [--dry-run]
 ksv open     <in.ksv> (-o <out> | --stdout) [password] [--force] [--quiet] [--json]
-ksv verify   <in.ksv> [password] [--quiet] [--json]
+                      [--progress] [--dry-run]
+ksv verify   <in.ksv> [password] [--quiet] [--json] [--progress]
 ksv inspect  <in.ksv> [--json] [--quiet]
-ksv repair   <in.ksv> -o <healed.ksv>
-ksv shred    <in.ksv> -o <damaged.ksv> --count 3 [--seed 7]
+ksv repair   <in.ksv> -o <healed.ksv> [--force] [--progress] [--dry-run]
+ksv shred    <in.ksv> -o <damaged.ksv> --count 3 [--seed 7] [--force] [--progress] [--dry-run]
+ksv armor    <in.ksv> [-o <out.asc>] [--force] [--dry-run]
+ksv dearmor  <in.asc> [-o <out.ksv>] [--force] [--dry-run]
 ksv completion <bash|zsh|fish|powershell>
 ksv export-icon <file.png>
 ksv --selftest
@@ -246,6 +249,30 @@ With `--json` the same data is emitted as one line for scripts:
 anyone holding the file. That is by design and documented in the
 [Threat Model](Threat-Model.md).
 
+## Progress and dry runs
+
+Two flags exist because the same two questions come up on every long job: *is it doing
+anything?* and *what is it about to do?*
+
+| Flag | Where | Effect |
+|---|---|---|
+| `--progress` | `seal`, `open`, `verify`, `repair`, `shred` | a single redrawn line on **stderr**: `[####----] 47% 1.2 GiB / 2.5 GiB ETA 3.1s writing` |
+| `--dry-run` | `seal`, `open`, `repair`, `shred`, `armor`, `dearmor` | do all the work, write nothing, print `dry run: would write …` |
+
+Progress is drawn only when stderr is a terminal, or when `--progress` says so anyway; it is
+never printed to stdout, so `ksv open x.ksv --stdout > file` stays clean. `--quiet` beats
+`--progress`. The bar refreshes at most every 120 ms and is erased before the summary, so a
+log file does not end up full of carriage returns.
+
+`--dry-run` deliberately runs the *whole* operation — the KDF, the AEAD, the shard coding —
+and only skips the final write. A dry run that skipped the work would not tell you whether
+the work succeeds. It reports the size it would have written:
+
+```bash
+$ ksv seal backup.tar -o backup.ksv -p … --dry-run
+dry run: would write backup.ksv (3751468 bytes, 8 data + 2 parity shards)
+```
+
 ## `ksv repair`
 
 Rebuild every missing shard and write a complete container.
@@ -288,6 +315,30 @@ The summary reports shards actually destroyed, not shards asked for: `--count 99
 10-shard container prints `shredded 10 of 10 shard(s)`. `--count 0` is a usage error, and a
 file with no valid shards is an error (exit `1`) rather than a no-op reported as success.
 
+## `ksv armor` and `ksv dearmor`
+
+The paste-safe form as its own command, for a container that was sealed before you decided
+how to send it. `seal --armor` produces the same text in one step; these two commands move an
+existing file between the two forms.
+
+```bash
+ksv armor   vault.ksv -o vault.asc     # binary container  -> text
+ksv dearmor vault.asc -o vault.ksv     # text -> binary container
+```
+
+```
+armoured  vault.ksv  ->  vault.asc
+  container      3751468 bytes
+  text           5080170 bytes, paste-safe
+```
+
+A round trip is byte-identical: the armour holds base64 of the exact container, wrapped in
+`-----BEGIN KSV MESSAGE-----` … `-----END KSV MESSAGE-----`. It is *not* encryption and adds
+no integrity of its own — it only makes the bytes survive an email client, a chat window or a
+terminal paste. `ksv dearmor` on a file that is not armoured is a usage error (exit `2`)
+rather than a silent copy. Both commands default the output name (`vault.ksv` → `vault.asc`
+and back) and refuse to overwrite an existing file without `--force`.
+
 ## `ksv self-update`
 
 The only command that touches a network, and it never runs on its own.
@@ -296,7 +347,7 @@ The only command that touches a network, and it never runs on its own.
 ksv self-update --check     # print the newest release, change nothing
 ksv self-update             # download and verify, install nothing
 ksv self-update --yes       # verify, then replace this binary
-ksv self-update --to v0.1.0-beta.3 --yes   # pin a release
+ksv self-update --to v0.1.0-beta.4 --yes   # pin a release
 ```
 
 | Option | Meaning |
@@ -378,7 +429,7 @@ Exit `0` means yes. It is also run in CI on every platform, against the packaged
 ## `ksv --version` / `-V`
 
 ```
-ksv 0.1.0-beta.3
+ksv 0.1.0-beta.4
 ```
 
 The string to quote in every bug report.

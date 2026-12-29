@@ -10,11 +10,11 @@ system:
 
 | Platform | Archive |
 |---|---|
-| Windows 10/11, x86_64 | `ksv-0.1.0-beta.3-x86_64-pc-windows-msvc.zip` |
-| macOS, Apple Silicon | `ksv-0.1.0-beta.3-aarch64-apple-darwin.tar.gz` |
-| macOS, Intel | `ksv-0.1.0-beta.3-x86_64-apple-darwin.tar.gz` |
-| Linux, x86_64 (static, any distro) | `ksv-0.1.0-beta.3-x86_64-unknown-linux-musl.tar.gz` |
-| Linux, aarch64 (static) | `ksv-0.1.0-beta.3-aarch64-unknown-linux-musl.tar.gz` |
+| Windows 10/11, x86_64 | `ksv-0.1.0-beta.4-x86_64-pc-windows-msvc.zip` |
+| macOS, Apple Silicon | `ksv-0.1.0-beta.4-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `ksv-0.1.0-beta.4-x86_64-apple-darwin.tar.gz` |
+| Linux, x86_64 (static, any distro) | `ksv-0.1.0-beta.4-x86_64-unknown-linux-musl.tar.gz` |
+| Linux, aarch64 (static) | `ksv-0.1.0-beta.4-aarch64-unknown-linux-musl.tar.gz` |
 
 Download `SHA256SUMS` too. Each archive contains the `ksv` binary, `LICENSE`, `NOTICE` and
 `THIRD-PARTY-NOTICES.md`.
@@ -24,7 +24,7 @@ Download `SHA256SUMS` too. Each archive contains the `ksv` binary, `LICENSE`, `N
 **Windows (PowerShell):**
 
 ```powershell
-Get-FileHash .\ksv-0.1.0-beta.3-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+Get-FileHash .\ksv-0.1.0-beta.4-x86_64-pc-windows-msvc.zip -Algorithm SHA256
 ```
 
 Compare the `Hash` value with the matching line in `SHA256SUMS`. They must be identical.
@@ -49,7 +49,7 @@ out of this repository's release workflow, and the record can be verified withou
 maintainer:
 
 ```bash
-gh attestation verify ksv-0.1.0-beta.3-x86_64-unknown-linux-musl.tar.gz --repo keelspar/vault
+gh attestation verify ksv-0.1.0-beta.4-x86_64-unknown-linux-musl.tar.gz --repo keelspar/vault
 ```
 
 **Check the checksums themselves.** `SHA256SUMS` is signed; `SECURITY.md` has the one
@@ -85,8 +85,8 @@ cd $HOME\Tools\ksv
 **Linux / macOS:**
 
 ```bash
-tar xzf ksv-0.1.0-beta.3-x86_64-unknown-linux-musl.tar.gz
-cd ksv-0.1.0-beta.3-x86_64-unknown-linux-musl
+tar xzf ksv-0.1.0-beta.4-x86_64-unknown-linux-musl.tar.gz
+cd ksv-0.1.0-beta.4-x86_64-unknown-linux-musl
 chmod +x ksv
 ./ksv --version
 ```
@@ -177,7 +177,7 @@ not know about it.
 Want a binary that cannot update itself at all? Build one:
 
 ```bash
-cargo install keelspar --version 0.1.0-beta.3 --no-default-features
+cargo install keelspar --version 0.1.0-beta.4 --no-default-features
 ```
 
 ## Things to know before you trust it

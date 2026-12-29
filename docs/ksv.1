@@ -1,4 +1,4 @@
-.TH KSV 1 "2026-12-26" "ksv 0.1.0-beta.3" "User Commands"
+.TH KSV 1 "2026-12-26" "ksv 0.1.0-beta.4" "User Commands"
 .SH NAME
 ksv \- seal a file into an encrypted container that survives losing shards
 .SH SYNOPSIS
@@ -42,6 +42,14 @@ ksv \- seal a file into an encrypted container that survives losing shards
 .I in.ksv
 .B \-o
 .I healed.ksv
+.br
+.B ksv armor
+.RI [ in.ksv ]
+.RI [ \-o " out.asc" ]
+.br
+.B ksv dearmor
+.RI [ in.asc ]
+.RI [ \-o " out.ksv" ]
 .br
 .B ksv shred
 .I in.ksv
@@ -131,7 +139,9 @@ no summary. Errors still go to stderr.
 read the password from the first line of a file.
 .TP
 .BI \-\-count " " n ", " \-\-seed " " n
-.RB ( shred
+.RB ( armor
+.RB | dearmor
+.RB | shred
 only) how many shards to damage, and the seed that makes the damage repeatable.
 .SH EXIT STATUS
 .TP
