@@ -120,7 +120,7 @@ What you will actually see, and what to do:
 | Linux | nothing | `chmod +x` and run |
 
 If you would rather not touch an unsigned binary, build it yourself in one command —
-`cargo install keelspar` — or use `ksv self-update`, which refuses to install
+`cargo install ksv` — or use `ksv self-update`, which refuses to install
 anything whose signature does not verify.
 
 ## How big a file can it handle?

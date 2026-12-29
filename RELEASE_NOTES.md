@@ -1,40 +1,32 @@
-# Keelspar Vault 0.1.2
+# Keelspar Vault 0.1.3
 
-`0.1.1` shipped a sentence it did not honour. Its error message for a
-rate-limited `self-update --check` said *"wait, or set `GITHUB_TOKEN` and try
-again"* — and the build never read `GITHUB_TOKEN`. A binary that points at a
-solution it does not implement is the exact kind of small lie this project is
-not supposed to ship, so this release is that promise kept, and nothing else.
+The crate is now published as **`ksv`**, the name of the command.
+
+Until `0.1.2` it went to crates.io as `keelspar` — after the project rather than
+after the thing people type. The result was an install line (`cargo install
+keelspar`) that produced a tool called `ksv`, and a crates.io page that read like
+a different product.
 
 ## What changed
 
-- **`self-update` sends `GITHUB_TOKEN` when it is set**, as an
-  `Authorization: Bearer` header, which takes the anonymous limit of 60 requests
-  an hour out of the picture. The token reaches curl through `--config -` on
-  stdin rather than on the command line, because argv is readable by every
-  process on the machine. It is read from the environment and nowhere else,
-  never printed, never stored, and sent only to api.github.com.
-- Checked live against this repository:
+- **`cargo install ksv`** is the install line. The crate and the binary share one
+  name.
+- **Library users are unaffected.** The library was already `ksv` (`[lib] name =
+  "ksv"`), so `use ksv::…` in dependent code keeps compiling. Only the package
+  name in `Cargo.toml` and on crates.io changed.
+- Everything else is identical to `0.1.2`: KSV1 unchanged and still readable from
+  every earlier release, the same exit codes, the same KDF limits, the same MSRV
+  (1.88), `ksv passwd`, `inspect --deep`, no empty file on a failed `open`.
 
-```
-$ GITHUB_TOKEN=… ksv self-update --check
-ksv 0.1.1 is up to date
-
-$ ksv self-update --check          # from an address whose budget was spent
-error: GitHub refused the request (…/releases?per_page=5): the anonymous rate
-limit is 60 requests an hour for the whole address, and it is spent. Nothing is
-wrong with this build. Wait, or set GITHUB_TOKEN and try again. (…403)
-```
-
-Everything else is byte-for-byte the `0.1.1` behaviour: `ksv passwd`, `inspect
---deep`, no empty file on a failed `open`, the low-order X25519 refusal. KSV1 is
-unchanged and files from any earlier version still open.
+The old `keelspar` crate remains on crates.io with `0.1.0`–`0.1.2`. Installing it
+still works and gives you an older build of this program under a name nobody
+types; `ksv` is the one to use.
 
 ## What is stable
 
-The KSV1 format, the exit codes, the KDF limits and the MSRV (1.88) are unchanged
-since `0.1.0`. KSV2 is still a draft: it may change before `0.2.0`, and
-containers written today will stop opening when it does.
+The KSV1 format, the exit codes, the KDF limits and the MSRV are unchanged since
+`0.1.0`. KSV2 is still a draft: it may change before `0.2.0`, and containers
+written today will stop opening when it does.
 
 ## Verify what you downloaded
 

@@ -178,7 +178,7 @@ not know about it.
 Want a binary that cannot update itself at all? Build one:
 
 ```bash
-cargo install keelspar --version 0.1.0 --no-default-features
+cargo install ksv --version 0.1.0 --no-default-features
 ```
 
 ## Things to know before you trust it

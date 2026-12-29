@@ -195,11 +195,11 @@ parts and seal each part.
 hardening doing its job. Reuse one container for many small files by packing them into an
 archive first.
 
-**`cargo install keelspar` installs nothing.**
+**`cargo install ksv` installs nothing.**
 `0.1.0` is a pre-release and cargo skips pre-releases by design:
 
 ```bash
-cargo install keelspar --version 0.1.0-beta.2
+cargo install ksv --version 0.1.0-beta.2
 ```
 
 **A `SHA256SUMS` check fails after download.** The archive was corrupted in transit. Download

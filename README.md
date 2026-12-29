@@ -13,7 +13,7 @@ of the file — a wiped block, a truncated upload, a dying drive — does not lo
 
 [![Release](https://img.shields.io/github/v/release/keelspar/vault?include_prereleases&style=for-the-badge&color=4A90D9&labelColor=0D1219)](https://github.com/keelspar/vault/releases)
 [![CI](https://github.com/keelspar/vault/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/keelspar/vault/actions/workflows/ci.yml)
-[![crates.io](https://img.shields.io/crates/v/keelspar?style=for-the-badge&color=4A90D9&labelColor=0D1219)](https://crates.io/crates/keelspar)
+[![crates.io](https://img.shields.io/crates/v/ksv?style=for-the-badge&color=4A90D9&labelColor=0D1219)](https://crates.io/crates/ksv)
 [![License](https://img.shields.io/badge/license-Apache--2.0-0D1219?style=for-the-badge&labelColor=0D1219)](LICENSE)
 [![Status](https://img.shields.io/badge/status-beta-0D1219?style=for-the-badge&labelColor=0D1219)](ROADMAP.md)
 [![Format](https://img.shields.io/badge/format-KSV1-0D1219?style=for-the-badge&labelColor=0D1219)](#the-format)
@@ -149,14 +149,15 @@ stolen file, which is what makes a stolen file uninteresting to guess at.
 
 ## Install
 
-**From crates.io.** The beta is a pre-release, and `cargo install` skips pre-releases by
-design — name the version explicitly:
+**From crates.io.** The crate and the binary carry the same name, so there is nothing to
+remember:
 
 ```bash
-cargo install keelspar    # 0.1.0, not a pre-release any more
+cargo install ksv
 ```
 
-Once the stable `0.1.0` is out, plain `cargo install keelspar` works.
+Before `0.1.3` the crate was published as `keelspar` — same code, wrong name, and a
+`cargo install keelspar` still installs the older build. Use `ksv`.
 
 **From git** — always the latest commit, no waiting for a release:
 

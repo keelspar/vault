@@ -7,6 +7,24 @@ incrementing the minor version.
 
 ## [Unreleased]
 
+## [0.1.3] — 2026-12-26
+
+The crate is now published as **`ksv`**, the same name as the binary.
+
+Up to `0.1.2` it went to crates.io as `keelspar`, after the project rather than
+after the command people actually type. That left `cargo install keelspar` as the
+only way to install a tool called `ksv`, and a crates.io page that looked like a
+different product.
+
+- **`cargo install ksv`** is the install line now. The crate and the binary share
+  one name, so there is nothing to remember.
+- **Library users are unaffected:** the library was already `ksv` (`[lib] name =
+  "ksv"`), so `use ksv::…` keeps working. Only the package name in `Cargo.toml`
+  and on crates.io changed.
+- Everything else is `0.1.2`: same formats, same exit codes, same MSRV (1.88).
+- The old `keelspar` crate stays on crates.io with `0.1.0`–`0.1.2`; installing it
+  gives you an older build of the same program under a name nobody types.
+
 ## [0.1.2] — 2026-12-26
 
 One fix, and an apology for the previous line.

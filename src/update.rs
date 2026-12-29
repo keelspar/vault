@@ -394,7 +394,7 @@ fn run_with_key(key_hex: &str, opts: &Options, fetch: &dyn Fetch) -> Result<Outc
                 .ok_or_else(|| {
                     UpdateError::Unsupported(format!(
                         "no prebuilt ksv for {os} {arch}. Build it from source: \
-                         cargo install keelspar --version {tag}"
+                         cargo install ksv --version {tag}"
                     ))
                 })?
                 .to_string()

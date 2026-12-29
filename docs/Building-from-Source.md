@@ -166,7 +166,7 @@ The published crate is the library plus the `ksv` binary; the published package 
 `0.1.0` is not a pre-release, so crates.io will install it without being told a version:
 
 ```bash
-cargo install keelspar
+cargo install ksv
 ```
 
 ## Code layout

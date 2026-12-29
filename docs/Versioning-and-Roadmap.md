@@ -4,7 +4,7 @@
 
 | Number | Where | Promise |
 |---|---|---|
-| **Crate version** `0.1.0-beta.2` | `Cargo.toml`, `ksv --version` | SemVer for the API and CLI |
+| **Crate version** `0.1.3` (crate `ksv`) | `Cargo.toml`, `ksv --version` | SemVer for the API and CLI |
 | **Format version** `KSV1` (byte 20 of every marker) | `src/format.rs` | containers written today stay readable |
 | **Git tag** `v0.1.0-beta.2` | repository | what exactly was built and released |
 
@@ -16,8 +16,8 @@ producing garbage.
 
 `0.1.0-beta.2` is a **pre-release**, which has two practical consequences:
 
-- `cargo install keelspar` skips it by design. Use
-  `cargo install keelspar --version 0.1.0-beta.2`.
+- `cargo install ksv` skips it by design. Use
+  `cargo install ksv --version 0.1.0-beta.2`.
 - GitHub marks the release as *Pre-release*; it will not be offered as "latest".
 
 Beta means: the CLI surface may still change, the format will not. Not audited. Keep another
