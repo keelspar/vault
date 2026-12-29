@@ -1,0 +1,13 @@
+# GitHub Pages turns this folder into the documentation site
+# (https://keelspar.github.io/vault/). The same files are the wiki source, so
+# nothing here may depend on Jekyll-only markup that a wiki page cannot show.
+title: Keelspar Vault
+description: Encrypted files that survive being destroyed — XChaCha20-Poly1305 + Reed–Solomon
+theme: jekyll-theme-slate
+plugins:
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+  - jekyll-titles-from-headings
+relative_links:
+  enabled: true
+  collections: false

@@ -50,6 +50,10 @@ Nothing yet.
   live in a job with `max-parallel: 1`, and the arm64 build is cross-compiled on the Intel image
   (the arm64 runner pool is the one that kept failing), so it no longer waits for a machine that
   never arrives.
+- **`ksv inspect --quiet` was documented and did not exist.** The reference offered it as a
+  cron-friendly exit-code-only check; the binary answered `unknown option --quiet`. That is the
+  one class of documentation bug that actually breaks a script, so the flag is implemented and
+  pinned by a test now.
 - **zbus 5.19.1** (RUSTSEC-2026-0724): a message with an unknown header field could cut a
   program off from D-Bus. It arrives through the Linux window's accessibility stack.
 

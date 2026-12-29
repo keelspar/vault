@@ -1165,3 +1165,42 @@ fn repair_is_idempotent() {
     assert_eq!(once, twice, "repair must be a fixed point");
     assert_eq!(open(&once, b"pw").unwrap(), payload(20_000));
 }
+
+/// `inspect --quiet` prints nothing and only sets the exit code: the cron job
+/// that checks a hundred containers does not want a hundred reports.
+#[test]
+fn cli_inspect_quiet_speaks_only_in_exit_codes() {
+    let dir = scratch("inspect-quiet");
+    let c = make_container(&dir, 4, 2);
+
+    let ok = Command::new(ksv())
+        .args(["inspect"])
+        .arg(&c)
+        .arg("--quiet")
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+    assert!(ok.stdout.is_empty(), "--quiet printed: {:?}", ok.stdout);
+    assert!(ok.stderr.is_empty());
+
+    let lost = dir.join("lost.ksv");
+    let st = Command::new(ksv())
+        .args(["shred"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&lost)
+        // 4 data + 2 parity: destroying three leaves four shards, which is not
+        // enough to reconstruct — one more than the parity can repair.
+        .args(["--count", "3"])
+        .output()
+        .unwrap();
+    assert!(st.status.success());
+    let gone = Command::new(ksv())
+        .args(["inspect"])
+        .arg(&lost)
+        .arg("--quiet")
+        .output()
+        .unwrap();
+    assert_eq!(gone.status.code(), Some(4));
+    assert!(gone.stdout.is_empty());
+}

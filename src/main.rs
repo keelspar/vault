@@ -17,7 +17,7 @@ USAGE:
   ksv seal <input> -o <out.ksv> [password] [--k 8] [--parity 2] [--fast-kdf] [--armor]
   ksv open <in.ksv> (-o <output> | --stdout) [password]
   ksv verify <in.ksv> [password] [--quiet] [--json]
-  ksv inspect <in.ksv> [--json]
+  ksv inspect <in.ksv> [--json] [--quiet]
   ksv repair <in.ksv> -o <out.ksv>
   ksv shred <in.ksv> -o <damaged.ksv> --count 2 [--seed 7]
   ksv self-update [--check] [--yes] [--to <tag>]
@@ -1052,13 +1052,19 @@ fn run() -> Result<(), Fail> {
         }
 
         "inspect" => {
-            check_opts("inspect", rest, &["--json"])?;
+            check_opts("inspect", rest, &["--json", "--quiet"])?;
             let input = one_operand("inspect", rest, &[])?;
             let raw = fs::read(&input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
             let buf = maybe_dearmor(&raw, &input)?;
             let r = inspect(&buf)?;
             if flag(rest, "--json") {
                 println!("{}", json_report(&r));
+                return lost_status(r.can_open());
+            }
+            // `--quiet` is for the cron job that only wants the exit code: the
+            // documentation promised it before the code had it, which is the one
+            // kind of documentation bug that actually breaks a script.
+            if flag(rest, "--quiet") {
                 return lost_status(r.can_open());
             }
             println!("container   {input}");
