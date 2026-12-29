@@ -16,6 +16,6 @@ Installers:
       - RelativeFilePath: ksv-0.1.0-x86_64-pc-windows-msvc\ksv.exe
         PortableCommandAlias: ksv
     InstallerUrl: https://github.com/keelspar/vault/releases/download/v0.1.0/ksv-0.1.0-x86_64-pc-windows-msvc.zip
-    InstallerSha256: <sha256>
+    InstallerSha256: 28e4c8e482cd9d280e7985e4ec21f9246315e774b0c64ec5cb2e2b9cda1c0361
 ManifestType: singleton
 ManifestVersion: 1.6.0

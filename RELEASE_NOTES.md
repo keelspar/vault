@@ -99,6 +99,17 @@ default cost — one from the library, one through the CLI.
 | **The window** | works, and is checked by CI on Linux, Windows and macOS — but it has no `repair`, no `shred`, no recipients, and runs its work on the UI thread. |
 | **`cargo audit` / MSRV** | clean; MSRV stays 1.88. |
 
+## What is in the release, and what is not
+
+Five CLI archives and four window archives, one per target. Bare binaries are published for
+Windows and Linux; on macOS the `.tar.gz` is the whole story, because an unpackaged binary is
+what Gatekeeper quarantines first and the archive offers everything it does. The one exception
+is the bare `ksv-<target>-apple-darwin` CLI binary: `ksv self-update` downloads exactly that
+asset, and removing it would break self-update on macOS.
+
+The GUI can only be built on the three OSes it runs on, so `ksv-gui --selftest` runs in CI
+rather than here — and for this release it had never been compiled at all before CI saw it.
+
 ## Verification
 
 Every archive ships with `SHA256SUMS` and a detached Ed25519 signature over it

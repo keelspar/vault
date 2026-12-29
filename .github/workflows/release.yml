@@ -132,9 +132,16 @@ jobs:
             *windows*) ;;
             *) cp docs/ksv.1 packaging/ksv.desktop "dist/$NAME/" ;;
           esac
+          # A bare GUI binary is published for Windows and Linux only. On macOS
+          # the archive is the whole story: a bare, unpackaged binary is what
+          # Gatekeeper quarantines first, and there is nothing it offers that the
+          # .tar.gz does not. The bare `ksv` CLI binary is a different case and
+          # stays for every target — `ksv self-update` downloads exactly that
+          # asset and would fail with "this release has no asset ksv-…" without it.
           case "${{ matrix.target }}" in
-            *windows*) cp "target/${{ matrix.target }}/release/ksv-gui.exe" "dist/ksv-gui-${{ matrix.target }}.exe" ;;
-            *)         cp "target/${{ matrix.target }}/release/ksv-gui" "dist/ksv-gui-${{ matrix.target }}" ;;
+            *windows*)       cp "target/${{ matrix.target }}/release/ksv-gui.exe" "dist/ksv-gui-${{ matrix.target }}.exe" ;;
+            *apple-darwin*)  : ;;
+            *)               cp "target/${{ matrix.target }}/release/ksv-gui" "dist/ksv-gui-${{ matrix.target }}" ;;
           esac
           cd dist
           case "${{ matrix.target }}" in
