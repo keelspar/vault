@@ -38,10 +38,15 @@ USAGE:
   ksv --version
   ksv --help
 
-PASSWORD (seal and open, one of):
+PASSWORD (seal, open and passwd, one of):
   -p, --password <pass>   password on the command line (visible in history)
   -p -                    read the password from stdin
       --password-file <f> read the password from the first line of a file
+
+NEW PASSWORD (passwd only, one of):
+      --new-password <p>  the replacement password, or - for stdin
+      --new-password-file <f>
+                          read the replacement from the first line of a file
 
 OPTIONS:
   -o, --out <path>   output file
@@ -51,9 +56,10 @@ OPTIONS:
       --count <n>    shards to destroy (shred)
       --seed <n>     deterministic shred seed
       --force        overwrite the output file if it already exists
-      --json         machine-readable output (inspect, seal, open, verify)
+      --json         machine-readable output (inspect, seal, open, verify, passwd)
       --stdout       write the plaintext to stdout instead of a file (open)
-      --quiet        no summary, only errors — for scripts (seal, open, verify, inspect)
+      --quiet        no summary, only errors — for scripts (any command)
+      --deep         read every shard payload instead of counting markers (inspect)
       --progress     a progress line on stderr (on by default when stderr is a terminal)
       --dry-run      do the work, report what would be written, write nothing
       --check        self-update: only report the latest release
