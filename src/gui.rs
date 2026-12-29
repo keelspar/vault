@@ -368,7 +368,7 @@ impl App {
     /// Once per frame: idle lock, revealed-password timer, and the wake-up
     /// that makes the idle lock fire even when nobody touches anything.
     fn tick(&mut self, ctx: &egui::Context) {
-        let (now, active) = ctx.input(|i| (i.time, i.any_down() || !i.events.is_empty()));
+        let (now, active) = ctx.input(|i| (i.time, i.pointer.any_down() || !i.events.is_empty()));
         if active {
             self.last_input = now;
         }
