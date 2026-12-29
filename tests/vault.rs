@@ -1351,3 +1351,170 @@ fn cli_progress_stays_on_stderr() {
     assert!(quiet.status.success());
     assert!(quiet.stderr.is_empty(), "{:?}", quiet.stderr);
 }
+
+/// KSV2 end to end through the CLI: seal, inspect, open, compare.
+#[test]
+fn cli_ksv2_round_trip() {
+    let dir = scratch("ksv2");
+    let input = dir.join("payload.bin");
+    let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&input, &data).unwrap();
+    let container = dir.join("payload.ksv2");
+    let out = dir.join("payload.out");
+
+    let st = Command::new(ksv())
+        .arg("seal")
+        .arg(&input)
+        .arg("-o")
+        .arg(&container)
+        .args(["-p", "pass", "--fast-kdf", "--ksv2", "--force"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    assert_eq!(
+        &std::fs::read(&container).unwrap()[..8],
+        b"\x89KSV2\r\n\x1a"
+    );
+
+    let st = Command::new(ksv())
+        .arg("inspect")
+        .arg(&container)
+        .output()
+        .unwrap();
+    assert!(st.status.success());
+    let text = String::from_utf8_lossy(&st.stdout);
+    assert!(text.contains("KSV2"), "{text}");
+    assert!(text.contains("key mode     password"), "{text}");
+
+    let st = Command::new(ksv())
+        .arg("open")
+        .arg(&container)
+        .arg("-o")
+        .arg(&out)
+        .args(["-p", "pass", "--force"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), data);
+}
+
+/// A KSV2 container with a wrong password is exit code 3, not a parse error:
+/// the commitment is checked before anything else is believed.
+#[test]
+fn cli_ksv2_wrong_password_is_exit_three() {
+    let dir = scratch("ksv2-pw");
+    let input = dir.join("data.bin");
+    std::fs::write(&input, b"hello world").unwrap();
+    let container = dir.join("data.ksv2");
+    let st = Command::new(ksv())
+        .arg("seal")
+        .arg(&input)
+        .arg("-o")
+        .arg(&container)
+        .args(["-p", "right", "--fast-kdf", "--ksv2", "--force"])
+        .output()
+        .unwrap();
+    assert!(st.status.success());
+
+    let st = Command::new(ksv())
+        .arg("open")
+        .arg(&container)
+        .arg("-o")
+        .arg(dir.join("nope.bin"))
+        .args(["-p", "wrong", "--force"])
+        .output()
+        .unwrap();
+    assert_eq!(st.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&st.stderr).contains("wrong password"));
+}
+
+/// A KSV2 container survives losing its parity shards and refuses to open when
+/// too many are gone — the property the whole format exists for.
+#[test]
+fn cli_ksv2_survives_shard_loss() {
+    let dir = scratch("ksv2-loss");
+    let input = dir.join("data.bin");
+    let data: Vec<u8> = (0..120_000u32).map(|i| (i % 253) as u8).collect();
+    std::fs::write(&input, &data).unwrap();
+    let container = dir.join("c.ksv2");
+    let st = Command::new(ksv())
+        .arg("seal")
+        .arg(&input)
+        .arg("-o")
+        .arg(&container)
+        .args([
+            "-p",
+            "pass",
+            "--fast-kdf",
+            "--ksv2",
+            "--k",
+            "4",
+            "--parity",
+            "2",
+            "--force",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+
+    let mut bytes = std::fs::read(&container).unwrap();
+    // Block size: 8 + n x (128 + shard_len + 16) is in the first marker.
+    let n = u16::from_le_bytes([bytes[8 + 26], bytes[8 + 27]]) as usize;
+    let shard_len =
+        u32::from_le_bytes([bytes[8 + 32], bytes[8 + 33], bytes[8 + 34], bytes[8 + 35]]) as usize;
+    let block = 128 + shard_len + 16;
+    assert_eq!(bytes.len(), 8 + block * n);
+
+    // Kill two parity shards: still openable.
+    let mut two_lost = bytes.clone();
+    for i in [4usize, 5usize] {
+        let start = 8 + block * i;
+        two_lost[start..start + 128].fill(0);
+    }
+    let lost_path = dir.join("two.ksv2");
+    std::fs::write(&lost_path, &two_lost).unwrap();
+    let out = dir.join("two.out");
+    let st = Command::new(ksv())
+        .arg("open")
+        .arg(&lost_path)
+        .arg("-o")
+        .arg(&out)
+        .args(["-p", "pass", "--force"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), data);
+
+    // Kill three of six: the data is gone, and the exit code says so.
+    for i in [3usize, 4usize, 5usize] {
+        let start = 8 + block * i;
+        bytes[start..start + 128].fill(0);
+    }
+    let gone = dir.join("gone.ksv2");
+    std::fs::write(&gone, &bytes).unwrap();
+    let st = Command::new(ksv())
+        .arg("open")
+        .arg(&gone)
+        .arg("-o")
+        .arg(dir.join("gone.out"))
+        .args(["-p", "pass", "--force"])
+        .output()
+        .unwrap();
+    assert_eq!(st.status.code(), Some(4));
+}

@@ -7,6 +7,32 @@ incrementing the minor version.
 
 ## [Unreleased]
 
+### Added — KSV2 (draft, behind `--ksv2`)
+
+A second container format for anyone who asks for it. KSV1 stays the default and stays frozen:
+`ksv seal` writes KSV1 unless `--ksv2` is given, and both formats open with the same `ksv open`.
+
+- **HKDF-SHA256 key schedule.** One Argon2id master key becomes purpose-bound subkeys
+  (keystore, commitment, payload), so the key that wraps the DEK is not the key that encrypts
+  the file. KSV1 used one key for three jobs.
+- **Authenticated header.** Geometry, lengths and KDF parameters are the AAD of every payload
+  chunk and of the key block, instead of being covered only by a CRC32.
+- **128-bit commitment** replaces the 64-bit key check value: a wrong password is exit code `3`
+  before anything else is parsed, and one ciphertext cannot open under two keys.
+- **STREAM payload.** 64 KiB chunks, each with `counter ‖ final` in the nonce and in the AAD, so
+  truncation at a chunk boundary is an authentication failure. Memory is one stripe: sealing and
+  opening a 400 MB file each peaked at ~10 MB RSS, measured.
+- **Per-shard SHA-256** of each shard's payload in place of "CRC32 is enough" — tampering is
+  visible without the password.
+- **Argon2id 256 MiB, t=3** by default (`--fast-kdf` still exists for tests).
+- `ksv seal --ksv2 [--chunk 65536]`, `ksv open` (auto-detects the format), `ksv inspect`
+  reports KSV2 geometry, key mode and cost.
+- `docs/KSV2-Format.md` — the implementable description, including what KSV2 deliberately does
+  not do.
+
+Not in this step: `verify`/`repair`/`shred` for KSV2, recipient slots (hybrid X25519 +
+ML-KEM-768), armour for KSV2 in one pass, the window, completions.
+
 ### Added (the competitor parity pass)
 
 Everything here is a feature the neighbours already had — `age` and `gpg` for the text form,

@@ -9,6 +9,7 @@
 **Understand**
 - [How It Works](How-It-Works.md)
 - [KSV1 Format](KSV1-Format.md)
+- [KSV2 Format (draft)](KSV2-Format.md)
 - [Threat Model](Threat-Model.md)
 
 **Operate**

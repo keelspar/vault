@@ -49,6 +49,8 @@ pub enum Error {
     GeometryMismatch,
     Corrupt,
     Kdf(String),
+    /// An I/O failure inside the library (streaming reads and writes).
+    Io(String),
     /// The container asks for Argon2 parameters this build will not run.
     KdfLimits {
         m_cost: u32,
@@ -77,6 +79,7 @@ impl fmt::Display for Error {
             Error::GeometryMismatch => write!(f, "shards from different containers mixed together"),
             Error::Corrupt => write!(f, "container is corrupt or was tampered with"),
             Error::Kdf(s) => write!(f, "key derivation failed: {s}"),
+            Error::Io(s) => write!(f, "I/O error: {s}"),
             Error::KdfLimits {
                 m_cost,
                 t_cost,
@@ -184,9 +187,9 @@ impl Report {
 /// limit, while a 1.5 KB file cannot ask for a gigabyte: a first draft of this
 /// check allowed 1 GiB, and 1 GiB was still enough to get the process killed by
 /// the OOM killer in a 2 GB container during mutation testing.
-const MAX_KDF_M: u32 = 65_536; // KiB, 64 MiB
-const MAX_KDF_T: u32 = 16;
-const MAX_KDF_P: u32 = 16;
+pub(crate) const MAX_KDF_M: u32 = 65_536; // KiB, 64 MiB — KSV1's own limit
+pub(crate) const MAX_KDF_T: u32 = 16;
+pub(crate) const MAX_KDF_P: u32 = 16;
 
 fn check_kdf(kdf: Kdf) -> Result<(), Error> {
     if kdf.m_cost > MAX_KDF_M || kdf.t_cost > MAX_KDF_T || kdf.p_cost > MAX_KDF_P {

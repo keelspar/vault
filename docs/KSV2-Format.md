@@ -1,0 +1,218 @@
+# KSV2 Format
+
+Implementable description of the second container format. KSV1 stays frozen and readable; this
+document is the whole contract for everything written with `--ksv2`.
+
+> **Status: draft.** Nothing in this file is a promise until a `v0.2.0` tag exists. The layout
+> below is what the code in `src/v2/` implements today.
+
+## Why a second format
+
+KSV1 was designed around one question — *can this file survive losing shards?* — and it answers
+that question well. What it does not do:
+
+| Problem in KSV1 | Consequence | What KSV2 does |
+|---|---|---|
+| One Argon2id key is the key-check value, the DEK wrapper and (via the DEK) the payload key | a weakness in any one use is a weakness in all three | HKDF-SHA256 splits the master key into purpose-bound subkeys |
+| Header fields (geometry, lengths, KDF parameters) are covered only by a CRC32 | an attacker can flip `plaintext_len` or `kdf_m` and the damage shows up as a confusing AEAD failure, or as a KDF-cost denial of service | the header is authenticated: it is the AAD of every payload chunk and of the key block |
+| The key check value is 64 bits | one-in-2⁶⁴ chance a wrong password looks right; no defence against one ciphertext opening under two keys ("invisible salamanders") | 128-bit commitment tag, computed over the header under its own subkey |
+| The whole body is one AEAD message | the entire file must fit in memory; a 100 GB backup needs 100 GB of RAM | chunked STREAM construction, constant memory, 64 KiB default |
+| Only passwords | every recipient must be told the password out of band, and keeping it means keeping one secret for everyone | hybrid X25519 + ML-KEM-768 recipient slots: seal to a public key, post-quantum resistant |
+| Per-shard integrity is CRC32 | a deliberately crafted payload passes the CRC | every shard carries a truncated SHA-256 of its own payload, so tampering is caught without the password |
+| Argon2id default 19 MiB, t=2 | roughly a 2015 interactive parameter set | 256 MiB, t=3, p=1 by default |
+
+Everything KSV1 promises about *survivability* is kept: shards remain self-describing, any `k`
+of `n` still rebuild a container, `repair` still works on ciphertext alone, and `shred` still
+produces damage that looks like bit rot.
+
+## Container
+
+```
+container := fingerprint(8) shard(0) shard(1) … shard(n-1)
+shard     := marker(128) payload(shard_len) payload_digest(16)
+```
+
+- `fingerprint` — `89 4B 53 56 32 0D 0A 1A` (`\x89KSV2\r\n\x1a`).
+- `payload` — one shard's share of the **body**, produced by Reed-Solomon over GF(256) exactly
+  as in KSV1 (systematic: the first `k` shards are the body itself, split evenly).
+- `payload_digest` — the first 16 bytes of `SHA-256(payload)`, for this shard alone.
+
+```
+body        := key_block(key_slot_len) ‖ stream_ciphertext
+stream_len  := plaintext_len + 16 × ceil(plaintext_len / chunk_len)
+shard_len   := ceil((key_block_len + stream_len) / k)
+```
+
+The body is zero-padded to `k × shard_len` before encoding; the padding never reaches the AEAD,
+because the ciphertext length is fixed by `plaintext_len` and `chunk_len`.
+
+## The 128-byte marker
+
+All integers little-endian. The marker is identical in every shard except `index` and
+`payload_digest`.
+
+| Offset | Size | Field | Notes |
+|---|---|---|---|
+| 0 | 16 | `sync` | `\x89KSD2KEELSPAR!\r\n`, searched for verbatim |
+| 16 | 4 | `magic` | `"KSV2"` |
+| 20 | 1 | `version` | `2` |
+| 21 | 1 | `alg` | `1` = XChaCha20-Poly1305, RS(GF 256), HKDF key schedule, STREAM payload |
+| 22 | 1 | `mode` | `0` = password, `1` = recipients |
+| 23 | 1 | `flags` | bit 0 = post-quantum hybrid present; other bits must be zero |
+| 24 | 2 | `k` | data shards |
+| 26 | 2 | `n` | total shards (`k + parity`) |
+| 28 | 2 | `index` | this shard, `0 … n-1` |
+| 30 | 2 | `chunk_len_log2` | `12 … 20`; `16` = 64 KiB |
+| 32 | 4 | `shard_len` | payload bytes per shard |
+| 36 | 8 | `plaintext_len` | original size in bytes |
+| 44 | 16 | `salt` | Argon2id salt (password mode) or HKDF salt (recipient mode) |
+| 60 | 4 | `kdf_m` | Argon2id memory cost, KiB (0 in recipient mode) |
+| 64 | 4 | `kdf_t` | Argon2id iterations |
+| 68 | 4 | `kdf_p` | Argon2id parallelism |
+| 72 | 4 | `key_slot_len` | bytes of the key block inside the body |
+| 76 | 16 | `commitment` | see the key schedule |
+| 92 | 16 | `container_id` | random, identical in every shard of one container |
+| 108 | 4 | `crc32` | CRC32 (IEEE) of bytes `[0, 108)` |
+| 112 | 16 | — | reserved, zero; readers must not require it |
+
+`header_core` — the bytes that are authenticated, not merely checksummed — is exactly
+`[0, 76)`: everything except the commitment, the container id, the CRC and the reserved tail.
+The commitment and the container id are functions of `header_core` and the keys, so they need
+not be covered by it.
+
+A reader must reject a shard whose `magic`, `version` or `alg` is not what it implements, whose
+`crc32` does not match, whose `index` is not `< n`, whose `k` is not in `1 … n`, or whose
+`chunk_len_log2` is outside the allowed range. A rejected shard is a missing shard, never a
+crash and never a guess.
+
+## Key schedule
+
+`||` is concatenation, `HKDF(salt, ikm, info)` is HKDF-SHA256.
+
+### Password mode (`mode = 0`)
+
+```
+mk            := Argon2id(password, salt, kdf_m, kdf_t, kdf_p)     32 bytes
+keystore_key  := HKDF(salt, mk, "KSV2 keystore key v1")            32 bytes
+commit_key    := HKDF(salt, mk, "KSV2 commitment v1")              32 bytes
+commitment    := SHA-256(commit_key || "KSV2-COMMIT" || header_core)[0..16]
+```
+
+`mk` is zeroized after the two subkeys are derived. A wrong password is detected by
+`commitment` alone, before any AES-length parsing of the key block, which is what turns a wrong
+password into exit code `3` instead of a confusing parse error.
+
+### Recipient mode (`mode = 1`)
+
+`flags` bit 0 set means hybrid: X25519 **and** ML-KEM-768. Both shared secrets must be present;
+neither alone is accepted, which is the point of a hybrid — the container is as strong as the
+stronger of the two.
+
+```
+shared  := x25519(ephemeral_secret, recipient_x25519_public) || mlkem768_shared_secret
+ksk     := HKDF(salt, shared, "KSV2 hybrid recipient v1")          32 bytes
+commit_key := HKDF(salt, ksk, "KSV2 commitment v1")                32 bytes
+```
+
+The commitment is computed exactly as in password mode, so an inspector without any secret
+still learns nothing, and a recipient who unwraps the wrong slot fails on the same check.
+
+### Payload and key block
+
+```
+dek          := random 32 bytes
+payload_key  := HKDF(salt, dek, "KSV2 payload v1")
+block_key    := HKDF(salt, dek, "KSV2 key block v1")   // for the key-block header MAC
+```
+
+The DEK is wrapped once per slot; every slot wraps the *same* DEK, so any one recipient can open
+the container without knowing who else can.
+
+## Key block
+
+Written at the start of the body and erasure-coded together with the payload, so the same `k`
+of `n` shards recover both.
+
+```
+key_block  := kb_version(1) slot_count(1) slot(s)
+slot       := 0x01 nonce(24) wrap(48)                          // password
+            | 0x02 kem_ct_len(2) kem_ct mlkem_ct kem_eph(32) nonce(24) wrap(48)   // recipient
+```
+
+- `kb_version` is `1`. `slot_count` is `1 … 16`.
+- `wrap` is XChaCha20-Poly1305 over the 32-byte DEK, using `keystore_key` (password slot) or
+  `ksk` (recipient slot) as the key, `nonce` as the nonce, and `header_core` as the AAD. So a
+  slot cannot be moved to another container, and the header cannot be changed under a slot.
+- A reader tries every slot of the type it supports and stops at the first that authenticates.
+  A container with one broken slot and one good slot still opens.
+- `mode` and `flags` must agree with the slots present: password mode has at least one slot of
+  type `0x01` and no `0x02`; recipient mode has at least one `0x02`, and `flags` bit 0 must be
+  set exactly when those slots are hybrid.
+
+## Payload: STREAM
+
+The plaintext is cut into `ceil(plaintext_len / chunk_len)` chunks; the last one may be short,
+and an empty plaintext is one empty final chunk. Each chunk is encrypted separately:
+
+```
+nonce_i  := counter(8) || final(1) || 0^15
+aad_i    := header_core || counter(8) || final(1)
+ct_i     := XChaCha20-Poly1305(payload_key, nonce_i, plaintext_chunk, aad_i)
+```
+
+`counter` starts at 0 and increments by one per chunk; `final` is `1` for the last chunk and `0`
+otherwise. Because the last chunk is marked, truncating a container at a chunk boundary is an
+authentication failure and not a shorter, valid file — the failure mode that makes "cut off the
+tail" a silent attack in every format that forgets this byte.
+
+Nonces cannot repeat: the counter is unique per container and the key is unique per container
+(a fresh DEK per seal). Reusing a DEK is impossible through the CLI, and the library refuses an
+empty `chunk_len`.
+
+Streaming matters for the erasure coding too: the sealer encodes **stripes** of `k × chunk_len`
+bytes, writes fragment `i` of every stripe at the offset of shard `i`, and writes each marker
+before its payload is complete. Memory use is one stripe plus one chunk, so a 100 GB file seals
+with a few hundred kilobytes of RAM. `payload_digest` is computed as the payload is written and
+patched into the marker at the end of each shard.
+
+## Opening, inspecting, repairing
+
+- `open` reads `k` shards (any `k`), decodes stripe by stripe, and writes plaintext chunks as
+  they come. A missing or corrupt shard is skipped, exactly as in KSV1.
+- `verify` seals nothing and writes nothing: it derives the key, checks the commitment, walks
+  the chunk counters, and reports the geometry.
+- `inspect` needs no password, and now checks each present shard's `payload_digest`, so
+  tampering is visible without a secret. It can also report `mode` and `slot_count`.
+- `repair` needs no password: it reconstructs missing shards, recomputes every
+  `payload_digest`, and writes a canonical container. It refuses to mix shards whose
+  `container_id` differ — that is the one thing CRC32 could never catch.
+- `shred` zeroes chosen payloads, and the digests of those shards no longer match, so they are
+  discarded on read — the same "bit rot" simulation as KSV1.
+
+## Limits
+
+- `k ≥ 1`, `n ≥ k`, `n ≤ 255` (GF(256)).
+- `chunk_len_log2` in `12 … 20` (4 KiB … 1 MiB).
+- `plaintext_len < 2^63`, `shard_len < 2^32`.
+- Argon2id: `m ≤ 4 GiB`, `t ≤ 16`, `p ≤ 16` on read; a container asking for more is refused with
+  `KdfLimits` rather than run, because the cost of an attacker-chosen KDF is paid by the person
+  opening the file.
+- Defaults on write: `m = 262144` KiB (256 MiB), `t = 3`, `p = 1`, `chunk_len = 64 KiB`.
+
+## Compatibility
+
+- KSV1 containers stay readable forever; `ksv open` detects the format from the fingerprint.
+- `ksv seal` writes KSV1 unless `--ksv2` is given. That is deliberate: KSV2 is a draft until it
+  has been through a release and a round of outside eyes.
+- A KSV1-only build of `ksv` must reject a KSV2 file with "written by a newer version", not with
+  "corrupt" — the fingerprint differs, the sync pattern differs, and the version byte is `2`.
+
+## Not in KSV2
+
+- No compression. It would have to happen before encryption, or the redundancy leaks through
+  the ciphertext length, and it is a separate decision with its own security trade-offs.
+- No key stretching beyond Argon2id, no memory-hard fallback, no password escrow.
+- No signatures on containers. `ksv self-update` signs releases; a container signature is a
+  different feature with a different threat model (who signed it, and why should you care).
+- No hidden or deniable containers. Claiming deniability without a well-reviewed construction
+  would be a marketing claim, not a security property.

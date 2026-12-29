@@ -2,12 +2,13 @@
 // Copyright 2026 Keelspar
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
 use ksv::banner;
 use ksv::progress::Progress;
+use ksv::v2;
 use ksv::{
     armor, inspect, open, open_with, repair, seal, seal_with, shred, Error, Kdf, Report,
     SealOptions,
@@ -19,6 +20,7 @@ Keelspar Vault — self-healing encrypted container (KSV1)
 
 USAGE:
   ksv seal <input> -o <out.ksv> [password] [--k 8] [--parity 2] [--fast-kdf] [--armor]
+           [--ksv2 [--chunk 65536]]   # KSV2: HKDF subkeys, STREAM chunks, 256 MiB KDF
   ksv open <in.ksv> (-o <output> | --stdout) [password]
   ksv armor <in.ksv> [-o <out.asc>]        # container -> paste-safe text
   ksv dearmor <in.asc> [-o <out.ksv>]      # paste-safe text -> container
@@ -495,6 +497,231 @@ fn human(bytes: u64) -> String {
     ksv::progress::human(bytes)
 }
 
+// ---------------------------------------------------------------- KSV2 ------
+//
+// KSV2 is a separate format with a separate code path, not a flag threaded
+// through the KSV1 one. The two share the Reed-Solomon codec and nothing else,
+// and keeping them apart is what makes "KSV1 is frozen" true rather than
+// aspirational.
+
+/// `--chunk <bytes>`: 4 KiB … 1 MiB, a power of two. Defaults to 64 KiB.
+fn chunk_log2(rest: &[String]) -> Result<u8, Fail> {
+    let Some(raw) = arg_val(rest, "--chunk", "--chunk") else {
+        return Ok(v2::CHUNK_DEFAULT_LOG2);
+    };
+    let bytes: usize = raw
+        .parse()
+        .map_err(|_| Fail::usage(format!("--chunk {raw}: not a number")))?;
+    if !bytes.is_power_of_two() || !(4096..=1_048_576).contains(&bytes) {
+        return Err(Fail::usage(
+            "--chunk must be a power of two between 4096 and 1048576",
+        ));
+    }
+    Ok(bytes.trailing_zeros() as u8)
+}
+
+/// True when the head of a file is a KSV2 fingerprint.
+fn head_is_ksv2(path: &str) -> Result<bool, Fail> {
+    let mut f = fs::File::open(path).map_err(|e| Fail::io(format!("open {path}: {e}")))?;
+    let mut head = [0u8; 8];
+    match f.read(&mut head) {
+        Ok(8) => Ok(head == v2::marker::FP),
+        Ok(_) => Ok(false),
+        Err(e) => Err(Fail::io(format!("read {path}: {e}"))),
+    }
+}
+
+fn seal_v2(
+    input: &str,
+    out: &str,
+    pw: &[u8],
+    k: usize,
+    parity: usize,
+    rest: &[String],
+) -> Result<(), Fail> {
+    if flag(rest, "--armor") {
+        return Err(Fail::usage(
+            "seal --ksv2 --armor: armouring writes the container in memory, which defeats streaming — \
+             seal the file, then run `ksv armor` on it",
+        ));
+    }
+    let log2 = chunk_log2(rest)?;
+    let kdf = if flag(rest, "--fast-kdf") {
+        Kdf::fast()
+    } else {
+        v2::container::ksv2_kdf()
+    };
+    let opts = v2::container::SealOpts {
+        k: u16::try_from(k).map_err(|_| Fail::usage("seal: --k too large"))?,
+        parity: u16::try_from(parity).map_err(|_| Fail::usage("seal: --parity too large"))?,
+        chunk_log2: log2,
+        kdf,
+    };
+    let meta = fs::metadata(input).map_err(|e| Fail::io(format!("stat {input}: {e}")))?;
+    if !meta.is_file() {
+        return Err(Fail::usage(format!("seal: {input} is not a regular file")));
+    }
+    let len = meta.len();
+    let planned = v2::container::planned_len(len, &opts);
+    if flag(rest, "--dry-run") {
+        println!(
+            "dry run: would write {out} ({planned} bytes, {k} data + {parity} parity shards, \
+             {}-byte chunks, KSV2)",
+            1usize << log2
+        );
+        return Ok(());
+    }
+
+    let mut prog = Progress::auto(
+        flag(rest, "--progress"),
+        flag(rest, "--quiet") || flag(rest, "--json"),
+    );
+    prog.phase("deriving the key");
+    let mut src = fs::File::open(input).map_err(|e| Fail::io(format!("open {input}: {e}")))?;
+    let mut dst = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(out)
+        .map_err(|e| Fail::io(format!("create {out}: {e}")))?;
+    let t0 = std::time::Instant::now();
+    v2::container::seal(&mut src, len, &mut dst, pw, &opts)?;
+    dst.sync_all()
+        .map_err(|e| Fail::io(format!("fsync {out}: {e}")))?;
+    let dt = t0.elapsed();
+    prog.clear();
+    if flag(rest, "--quiet") {
+        return Ok(());
+    }
+    if flag(rest, "--json") {
+        println!(
+            "{{\"ok\":true,\"format\":\"KSV2\",\"input\":\"{input}\",\"out\":\"{out}\",\
+             \"plaintext_size\":{len},\"container_size\":{planned},\"k\":{k},\"parity\":{parity},\
+             \"chunk\":{},\"argon2_m\":{},\"argon2_t\":{},\"argon2_p\":{},\"ms\":{:.1}}}",
+            1usize << log2,
+            kdf.m_cost,
+            kdf.t_cost,
+            kdf.p_cost,
+            dt.as_secs_f64() * 1000.0
+        );
+        return Ok(());
+    }
+    println!("sealed  {input}  ->  {out}   (KSV2)");
+    println!("  plaintext      {len} bytes");
+    println!("  container      {planned} bytes");
+    println!(
+        "  shards         {k} data + {parity} parity = {} total",
+        k + parity
+    );
+    println!("  chunk          {} bytes", 1usize << log2);
+    println!(
+        "  argon2id       m={} KiB, t={}, p={}",
+        kdf.m_cost, kdf.t_cost, kdf.p_cost
+    );
+    println!("  time           {:.1} ms", dt.as_secs_f64() * 1000.0);
+    Ok(())
+}
+
+fn open_v2(
+    input: &str,
+    out: &str,
+    pw: &[u8],
+    to_stdout: bool,
+    rest: &[String],
+) -> Result<(), Fail> {
+    let mut src = fs::File::open(input).map_err(|e| Fail::io(format!("open {input}: {e}")))?;
+    if flag(rest, "--dry-run") {
+        let index = v2::container::scan(&mut src)?;
+        println!(
+            "dry run: would write {} bytes to {}",
+            index.marker.plaintext_len,
+            if to_stdout { "stdout" } else { out }
+        );
+        return Ok(());
+    }
+    let mut prog = Progress::auto(
+        flag(rest, "--progress"),
+        flag(rest, "--quiet") || flag(rest, "--json"),
+    );
+    let t0 = std::time::Instant::now();
+    let opened = if to_stdout {
+        let mut sink = std::io::stdout().lock();
+        v2::container::open(&mut src, &mut sink, pw)?
+    } else {
+        let mut dst = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(out)
+            .map_err(|e| Fail::io(format!("create {out}: {e}")))?;
+        let r = v2::container::open(&mut src, &mut dst, pw)?;
+        dst.sync_all()
+            .map_err(|e| Fail::io(format!("fsync {out}: {e}")))?;
+        r
+    };
+    let dt = t0.elapsed();
+    prog.clear();
+    if flag(rest, "--quiet") || flag(rest, "--json") || to_stdout {
+        if flag(rest, "--json") && !to_stdout {
+            println!(
+                "{{\"ok\":true,\"format\":\"KSV2\",\"input\":\"{input}\",\"out\":\"{out}\",\
+                 \"plaintext_size\":{},\"ms\":{:.1}}}",
+                opened.plaintext_len,
+                dt.as_secs_f64() * 1000.0
+            );
+        }
+        return Ok(());
+    }
+    println!("opened  {input}  ->  {out}   (KSV2)");
+    println!(
+        "  plaintext      {} bytes  (streamed in {}-byte chunks)",
+        opened.plaintext_len, opened.chunk_len
+    );
+    println!("  time           {:.1} ms", dt.as_secs_f64() * 1000.0);
+    Ok(())
+}
+
+/// `inspect` for KSV2: geometry, key mode and cost, without any secret.
+fn inspect_v2<R: Read + Seek>(src: &mut R) -> Result<(), Fail> {
+    let index = v2::container::scan(src)?;
+    let m = &index.marker;
+    println!("container   (KSV2)");
+    println!(
+        "  geometry     {} data + {} parity = {} shards",
+        m.k,
+        m.n as usize - m.k as usize,
+        m.n
+    );
+    println!("  present      {}/{} shards", index.present, m.n);
+    println!("  plaintext    {} bytes", m.plaintext_len);
+    println!("  chunk        {} bytes", m.chunk_len());
+    println!(
+        "  key mode     {}",
+        if m.mode == v2::marker::MODE_PASSWORD {
+            "password"
+        } else {
+            "recipients"
+        }
+    );
+    if m.kdf_m != 0 {
+        println!(
+            "  argon2id     m={} KiB, t={}, p={}",
+            m.kdf_m, m.kdf_t, m.kdf_p
+        );
+    }
+    println!("  container id {}", hex(&m.container_id));
+    println!(
+        "  status       {}",
+        if index.present >= m.k as usize {
+            "openable"
+        } else {
+            "lost"
+        }
+    );
+    Ok(())
+}
+
 /// Say how much memory a big file will want, before the system kills the process.
 ///
 /// `seal` holds the plaintext, the container, the body and the shards at the
@@ -852,6 +1079,8 @@ fn run() -> Result<(), Fail> {
                     "--json",
                     "--progress",
                     "--dry-run",
+                    "--ksv2",
+                    "--chunk",
                 ],
             )?;
             let input = one_operand("seal", rest, &[])?;
@@ -873,6 +1102,10 @@ fn run() -> Result<(), Fail> {
             };
             refuse_in_place("seal", &input, &out)?;
             ensure_writable(&out, rest)?;
+
+            if flag(rest, "--ksv2") {
+                return seal_v2(&input, &out, pw.as_bytes(), k, parity, rest);
+            }
 
             warn_if_large("seal", &input);
             let mut prog = Progress::auto(
@@ -996,6 +1229,13 @@ fn run() -> Result<(), Fail> {
             if let Some(out) = &out {
                 refuse_in_place("open", &input, out)?;
                 ensure_writable(out, rest)?;
+            }
+
+            // KSV2 opens as a stream: the whole point of the format is that a
+            // 100 GB container does not need 100 GB of RAM.
+            if head_is_ksv2(&input)? {
+                let out_path = out.clone().unwrap_or_default();
+                return open_v2(&input, &out_path, pw.as_bytes(), to_stdout, rest);
             }
 
             warn_if_large("open", &input);
@@ -1196,6 +1436,9 @@ fn run() -> Result<(), Fail> {
             let input = one_operand("inspect", rest, &[])?;
             let raw = fs::read(&input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
             let buf = maybe_dearmor(&raw, &input)?;
+            if buf.starts_with(&v2::marker::FP) {
+                return inspect_v2(&mut std::io::Cursor::new(buf));
+            }
             let r = inspect(&buf)?;
             if flag(rest, "--json") {
                 println!("{}", json_report(&r));

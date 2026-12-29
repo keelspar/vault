@@ -18,6 +18,7 @@ pub mod output;
 pub mod progress;
 pub mod rs;
 pub mod suggest;
+pub mod v2;
 pub mod vault;
 
 #[cfg(feature = "self-update")]
