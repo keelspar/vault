@@ -8,22 +8,22 @@ class Ksv < Formula
   on_macos do
     on_arm do
       url "https://github.com/keelspar/vault/releases/download/v#{version}/ksv-#{version}-aarch64-apple-darwin.tar.gz"
-      sha256 "30d06e3022210e0d9d835246ef22581fd120a0f1e1f299ef27a556d4a500b6bf"
+      sha256 "8eaf63303eb656ad760ef1016a865bddb27cd233f502bf8d517e9794a516a11c"
     end
     on_intel do
       url "https://github.com/keelspar/vault/releases/download/v#{version}/ksv-#{version}-x86_64-apple-darwin.tar.gz"
-      sha256 "1e5be3da774c22cd2209b3683d422c8dc02d6f5231b646fa6d969ee8eba1418f"
+      sha256 "6498c049191708bf7f3e3fe78828e86d6e350838d8ab362f38630826172fbfb4"
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/keelspar/vault/releases/download/v#{version}/ksv-#{version}-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "5ef46fb095837722b222a6181ff10ef69d774cfa3565846137dfe3c93bd930e1"
+      sha256 "423146043be2962ddfac213e54b1f34b36d222e7cfcd17028b14c7bedd9c61b3"
     end
     on_arm do
       url "https://github.com/keelspar/vault/releases/download/v#{version}/ksv-#{version}-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "37aa8ba2e5717da2609024931eb03bbee8e7abb13ee5f683cac47adbd0d60f1e"
+      sha256 "5edb2b33f2878650ae9566970e0930e95b50ca0c5a666adbec1fc05919a2239c"
     end
   end
 

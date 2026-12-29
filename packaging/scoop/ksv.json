@@ -6,7 +6,7 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/keelspar/vault/releases/download/v0.1.3/ksv-0.1.3-x86_64-pc-windows-msvc.zip",
-      "hash": "7bff75951d0fdb4f3c156783e6b904a57c3fbdd9eb7ca9281f9694b10e33c4cb",
+      "hash": "c54b10606791a3b61f78f7b5a67d26ca53494b2a5ae6db3150f0f43bc7fe3f5a",
       "extract_dir": "ksv-0.1.3-x86_64-pc-windows-msvc",
       "bin": "ksv.exe"
     }
