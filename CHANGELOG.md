@@ -5,6 +5,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html), with pre-1.0 breaking changes
 incrementing the minor version.
 
+## [Unreleased]
+
+### Fixed — recipient mode, one half of the hybrid
+
+- **A low-order X25519 public key is now refused instead of quietly weakening the
+  hybrid.** `x25519-dalek` returns an all-zero shared secret when the peer's key
+  is a low-order point, and we were using it as-is — which silently reduced the
+  "X25519 **and** ML-KEM" construction to ML-KEM alone for that recipient, with
+  nobody told. RFC 7748 §6.1 and HPKE's DHKEM (RFC 9180 §7.1.4) both call for the
+  check; `SharedSecret::was_contributory()` is the function that does it. The
+  same check now runs on the way in, against the ephemeral key from the
+  container, where a low-order point would let a file switch off half the hybrid.
+  Sealing to such a key fails with a sentence; opening such a container reports
+  "this key does not open it" (exit 3), like any other unusable slot. Two tests,
+  and the honest path is asserted to still work in the same tests that refuse it.
+
 ## [0.1.0] — 2026-12-26
 
 First release that is not a beta. The container format (KSV1) is unchanged since

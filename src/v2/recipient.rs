@@ -165,6 +165,13 @@ impl SecretKeyBundle {
         let ss = self.mlkem_dk().decapsulate(&ct);
         let sk = StaticSecret::from(*self.x25519);
         let shared_x = sk.diffie_hellman(&PublicKey::from(*eph_pub));
+        // The ephemeral key comes from the container, so it is attacker-controlled
+        // bytes. A low-order point makes the X25519 half of the shared secret zero,
+        // which would let a container switch off half the hybrid. `None` reads as
+        // "this key does not open it" — the same answer as any other bad slot.
+        if !shared_x.was_contributory() {
+            return None;
+        }
         let mut shared = Zeroizing::new([0u8; SHARED_LEN]);
         shared[..32].copy_from_slice(shared_x.as_bytes());
         shared[32..].copy_from_slice(ss.as_ref());
@@ -217,6 +224,19 @@ impl PublicKeyBundle {
         let eph = StaticSecret::from(*eph_sk);
         let eph_pub = PublicKey::from(&eph);
         let shared_x = eph.diffie_hellman(&PublicKey::from(self.x25519));
+        // RFC 7748 §6.1 and HPKE's DHKEM (§7.1.4) say the same thing: if the
+        // X25519 output is all zeros, the exchange contributed nothing — the peer
+        // key was a low-order point. Here that would quietly turn the hybrid into
+        // ML-KEM alone, so "either half is enough" would be false for this
+        // recipient and nobody would be told. Refuse instead.
+        if !shared_x.was_contributory() {
+            return Err(Error::Key(
+                "that public key is unusable: its X25519 half is a low-order point, so the \
+                 exchange contributes nothing — and a key chosen that way could be an attempt to \
+                 weaken the hybrid to ML-KEM alone"
+                    .into(),
+            ));
+        }
 
         let raw = ml_kem::array::Array::try_from(&self.mlkem[..])
             .map_err(|_| Error::Key("bad ML-KEM public key".into()))?;
@@ -272,6 +292,45 @@ mod tests {
         let back = PublicKeyBundle::from_text(&text).unwrap();
         assert_eq!(back.fingerprint(), pk.fingerprint());
         assert_eq!(back.fingerprint().len(), 16);
+    }
+
+    /// RFC 7748 §6.1: an all-zero X25519 output means a low-order point. The
+    /// hybrid promises that breaking either half is not enough, so a key that
+    /// silently zeroes one half must be refused, not used.
+    #[test]
+    fn a_low_order_recipient_key_is_refused() {
+        let honest = SecretKeyBundle::generate();
+        let mut bundle = honest.public();
+        // The all-zero point is the canonical low-order point.
+        bundle.x25519 = [0u8; X25519_PK_LEN];
+        match bundle.encapsulate() {
+            Err(Error::Key(message)) => assert!(message.contains("low-order"), "{message}"),
+            Err(other) => panic!("wrong error: {other:?}"),
+            Ok(_) => panic!("a low-order recipient key was accepted"),
+        }
+        // The honest key still works, so the check did not break the normal path.
+        assert!(honest.public().encapsulate().is_ok());
+    }
+
+    /// The same check on the way in: the ephemeral key is bytes from the
+    /// container, and a container must not be able to switch off half the hybrid.
+    #[test]
+    fn a_container_with_a_low_order_ephemeral_key_does_not_open() {
+        let sk = SecretKeyBundle::generate();
+        let pk = sk.public();
+
+        let mut sabotaged = pk.encapsulate().unwrap();
+        sabotaged.x25519_eph_pub = [0u8; X25519_PK_LEN];
+        assert!(sk
+            .decapsulate(&sabotaged.mlkem_ct, &sabotaged.x25519_eph_pub)
+            .is_none());
+
+        // Unmodified, it opens — and to the same shared secret as the sealer saw.
+        let honest = pk.encapsulate().unwrap();
+        let opened = sk
+            .decapsulate(&honest.mlkem_ct, &honest.x25519_eph_pub)
+            .expect("the honest exchange must still work");
+        assert_eq!(&opened[..], &honest.shared[..]);
     }
 
     #[test]

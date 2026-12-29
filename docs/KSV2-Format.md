@@ -228,6 +228,18 @@ A container is refused, not clamped, when it asks for more — and the refusal
 names the ceiling that applied, because "this file is damaged or hostile" with
 no numbers in it is a message that teaches nobody anything.
 
+### Low-order points are refused
+
+An X25519 exchange with a low-order public key produces an all-zero shared
+secret, which contributes nothing: it would leave the slot protected by ML-KEM
+alone. RFC 7748 §6.1 allows the check and HPKE (RFC 9180 §7.1.4) requires it, and
+so does this format — in both directions. A recipient whose `.pub` has a
+low-order X25519 half cannot be sealed to (`that public key is unusable…`, exit
+1), and a container whose ephemeral key is one does not open (exit 3, "this key
+is not one of this container's recipients"), because the ephemeral key is
+attacker-controlled bytes and a file must not be able to switch off half the
+construction.
+
 ## Keys on disk
 
 ```
