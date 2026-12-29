@@ -20,8 +20,9 @@ Keelspar Vault — self-healing encrypted container (KSV1)
 
 USAGE:
   ksv seal <input> -o <out.ksv> [password] [--k 8] [--parity 2] [--fast-kdf] [--armor]
-           [--ksv2 [--chunk 65536]]   # KSV2: HKDF subkeys, STREAM chunks, 256 MiB KDF
-  ksv open <in.ksv> (-o <output> | --stdout) [password]
+           [--ksv2 [--chunk 65536] [--to <pub>]…]  # KSV2: HKDF subkeys, STREAM, PQ recipients
+  ksv open <in.ksv> (-o <output> | --stdout) [password | --key <file>]
+  ksv keygen [-o <ksv.key>]                # hybrid X25519 + ML-KEM-768 key pair
   ksv armor <in.ksv> [-o <out.asc>]        # container -> paste-safe text
   ksv dearmor <in.asc> [-o <out.ksv>]      # paste-safe text -> container
   ksv verify <in.ksv> [password] [--quiet] [--json]
@@ -95,7 +96,7 @@ impl Fail {
 impl From<Error> for Fail {
     fn from(e: Error) -> Self {
         let code = match e {
-            Error::WrongPassword => 3,
+            Error::WrongPassword | Error::WrongKey(_) => 3,
             Error::NotEnoughShards { .. } | Error::DataLost => 4,
             _ => 1,
         };
@@ -114,6 +115,24 @@ fn arg_val(args: &[String], short: &str, long: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Every value of a repeatable flag, in order (`--to a --to b` and
+/// `--to=a --to=b` both work).
+fn all_vals(args: &[String], name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if let Some(rest) = a.strip_prefix(&format!("{name}=")) {
+            out.push(rest.to_string());
+        } else if a == name && i + 1 < args.len() {
+            out.push(args[i + 1].clone());
+            i += 1;
+        }
+        i += 1;
+    }
+    out
 }
 
 fn flag(args: &[String], name: &str) -> bool {
@@ -157,6 +176,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--count",
     "--seed",
     "--to",
+    "--chunk",
+    "--key",
 ];
 
 /// Refuse more than one operand: `ksv seal a.txt b.txt -o out.ksv` silently
@@ -531,12 +552,188 @@ fn head_is_ksv2(path: &str) -> Result<bool, Fail> {
     }
 }
 
+// ------------------------------------------------------- recipient keys ----
+
+/// `--to` takes either a path to a public-key file or the `ksvpub1…` line
+/// itself, because both are how people actually pass a key around: one is what
+/// you save, the other is what you paste.
+fn load_public_key(spec: &str) -> Result<v2::recipient::PublicKeyBundle, Fail> {
+    let text = if spec.starts_with(v2::recipient::PUB_PREFIX) {
+        spec.to_string()
+    } else {
+        fs::read_to_string(spec).map_err(|e| {
+            Fail::usage(format!(
+                "--to {spec}: neither a {}-line nor a readable file ({e})",
+                v2::recipient::PUB_PREFIX
+            ))
+        })?
+    };
+    v2::recipient::PublicKeyBundle::from_text(&text).map_err(Fail::from)
+}
+
+fn keygen(rest: &[String]) -> Result<(), Fail> {
+    check_opts(
+        "keygen",
+        rest,
+        &["-o", "--out", "--force", "--quiet", "--json"],
+    )?;
+    let out = arg_val(rest, "-o", "--out").unwrap_or_else(|| "ksv.key".into());
+    let pub_path = format!("{out}.pub");
+    ensure_writable(&out, rest)?;
+    ensure_writable(&pub_path, rest)?;
+
+    let sk = v2::recipient::SecretKeyBundle::generate();
+    let pk_line = sk.public().to_text()?;
+    let fingerprint = sk.fingerprint();
+
+    write_secret(&out, sk.to_text().as_bytes(), flag(rest, "--force"))?;
+    write_out(&pub_path, pk_line.as_bytes(), flag(rest, "--force"))?;
+
+    if flag(rest, "--quiet") {
+        return Ok(());
+    }
+    if flag(rest, "--json") {
+        println!(
+            "{{\"ok\":true,\"secret\":\"{out}\",\"public\":\"{pub_path}\",\"fingerprint\":\"{fingerprint}\",\"public_key\":\"{pk_line}\"}}"
+        );
+        return Ok(());
+    }
+    println!("created  {out}          (secret key — keep it, never share it)");
+    println!("         {pub_path}   (public key — hand it out freely)");
+    println!("  fingerprint  {fingerprint}");
+    println!("  public key   {pk_line}");
+    println!();
+    println!("Seal to it:   ksv seal backup.tar -o backup.ksv --ksv2 --to {pub_path}");
+    println!("Open with it: ksv open backup.ksv -o backup.tar --key {out}");
+    Ok(())
+}
+
+/// A secret key file is created `0600` from the start, not chmod-ed afterwards:
+/// between `create` and `chmod` there is a window, and a key file does not get
+/// to have one.
+fn write_secret(path: &str, data: &[u8], force: bool) -> Result<(), Fail> {
+    if !force && Path::new(path).exists() {
+        return Err(Fail::io(format!(
+            "{path} already exists — pass --force to replace a key (it will not be recoverable)"
+        )));
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts
+        .open(path)
+        .map_err(|e| Fail::io(format!("create {path}: {e}")))?;
+    f.write_all(data)
+        .map_err(|e| Fail::io(format!("write {path}: {e}")))?;
+    f.sync_all()
+        .map_err(|e| Fail::io(format!("fsync {path}: {e}")))?;
+    Ok(())
+}
+
+fn load_secret_key(path: &str) -> Result<v2::recipient::SecretKeyBundle, Fail> {
+    let text = fs::read_to_string(path).map_err(|e| Fail::io(format!("read {path}: {e}")))?;
+    v2::recipient::SecretKeyBundle::from_text(&text).map_err(Fail::from)
+}
+
+// ------------------------------------------------- KSV2: verify/repair/shred
+
+fn verify_v2(input: &str, pw: &[u8], key_path: Option<&str>, rest: &[String]) -> Result<(), Fail> {
+    let secret = match key_path {
+        Some(path) => Some(load_secret_key(path)?),
+        None => None,
+    };
+    let key = match &secret {
+        Some(sk) => v2::container::OpenKey::Secret(sk),
+        None => v2::container::OpenKey::Password(pw),
+    };
+    let mut src = fs::File::open(input).map_err(|e| Fail::io(format!("open {input}: {e}")))?;
+    let t0 = std::time::Instant::now();
+    let opened = v2::container::verify(&mut src, &key)?;
+    let dt = t0.elapsed();
+    let index = v2::container::scan(&mut src)?;
+
+    if flag(rest, "--quiet") {
+        return Ok(());
+    }
+    if flag(rest, "--json") {
+        println!(
+            "{{\"ok\":true,\"format\":\"KSV2\",\"input\":\"{input}\",\"plaintext_size\":{},\
+             \"shards_present\":{},\"shards_total\":{},\"ms\":{:.1}}}",
+            opened.plaintext_len,
+            index.present,
+            index.marker.n,
+            dt.as_secs_f64() * 1000.0
+        );
+        return Ok(());
+    }
+    println!("verified  {input}  ok   (KSV2)");
+    println!(
+        "  plaintext      {} bytes  (decrypted in memory, nothing written)",
+        opened.plaintext_len
+    );
+    println!(
+        "  shards         {}/{} present",
+        index.present, index.marker.n
+    );
+    println!("  time           {:.1} ms", dt.as_secs_f64() * 1000.0);
+    Ok(())
+}
+
+fn repair_v2(input: &str, out: &str, rest: &[String]) -> Result<(), Fail> {
+    let raw = fs::read(input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
+    let (fixed, report) = v2::container::repair_bytes(&raw)?;
+    if flag(rest, "--dry-run") {
+        println!(
+            "dry run: would write {out} ({} bytes, {} of {} shards rebuilt)",
+            fixed.len(),
+            report.repaired,
+            report.total
+        );
+        return Ok(());
+    }
+    write_out(out, &fixed, flag(rest, "--force"))?;
+    if flag(rest, "--quiet") {
+        return Ok(());
+    }
+    println!("repaired  {input}  ->  {out}   (KSV2)");
+    println!(
+        "  before       {}/{} shards readable",
+        report.present_before, report.total
+    );
+    println!("  rebuilt      {} shard(s)", report.repaired);
+    println!("  note         repair never needed the password — ciphertext only");
+    Ok(())
+}
+
+fn shred_v2(input: &str, out: &str, count: usize, seed: u64, rest: &[String]) -> Result<(), Fail> {
+    let mut raw = fs::read(input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
+    let killed = v2::container::shred_bytes(&mut raw, count, seed)?;
+    if flag(rest, "--dry-run") {
+        println!("dry run: would write {out} with {killed} shard(s) destroyed (KSV2)");
+        return Ok(());
+    }
+    write_out(out, &raw, flag(rest, "--force"))?;
+    if flag(rest, "--quiet") {
+        return Ok(());
+    }
+    println!("shredded  {killed} of {count} asked-for shard(s)   (KSV2)");
+    println!(
+        "  note         damage looks like bit rot: the shard's payload is gone, its marker is not"
+    );
+    Ok(())
+}
+
 fn seal_v2(
     input: &str,
     out: &str,
     pw: &[u8],
     k: usize,
     parity: usize,
+    recipients: &[v2::recipient::PublicKeyBundle],
     rest: &[String],
 ) -> Result<(), Fail> {
     if flag(rest, "--armor") {
@@ -576,7 +773,11 @@ fn seal_v2(
         flag(rest, "--progress"),
         flag(rest, "--quiet") || flag(rest, "--json"),
     );
-    prog.phase("deriving the key");
+    if recipients.is_empty() {
+        prog.phase("deriving the key");
+    } else {
+        prog.phase("wrapping the data key");
+    }
     let mut src = fs::File::open(input).map_err(|e| Fail::io(format!("open {input}: {e}")))?;
     let mut dst = fs::OpenOptions::new()
         .read(true)
@@ -586,7 +787,12 @@ fn seal_v2(
         .open(out)
         .map_err(|e| Fail::io(format!("create {out}: {e}")))?;
     let t0 = std::time::Instant::now();
-    v2::container::seal(&mut src, len, &mut dst, pw, &opts)?;
+    let key = if recipients.is_empty() {
+        v2::container::SealKey::Password(pw)
+    } else {
+        v2::container::SealKey::Recipients(recipients)
+    };
+    v2::container::seal_with_key(&mut src, len, &mut dst, &key, &opts)?;
     dst.sync_all()
         .map_err(|e| Fail::io(format!("fsync {out}: {e}")))?;
     let dt = t0.elapsed();
@@ -608,6 +814,17 @@ fn seal_v2(
         return Ok(());
     }
     println!("sealed  {input}  ->  {out}   (KSV2)");
+    if !recipients.is_empty() {
+        println!(
+            "  sealed to      {} recipient(s): {}",
+            recipients.len(),
+            recipients
+                .iter()
+                .map(|r| r.fingerprint())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
     println!("  plaintext      {len} bytes");
     println!("  container      {planned} bytes");
     println!(
@@ -627,6 +844,7 @@ fn open_v2(
     input: &str,
     out: &str,
     pw: &[u8],
+    key_path: Option<&str>,
     to_stdout: bool,
     rest: &[String],
 ) -> Result<(), Fail> {
@@ -644,10 +862,18 @@ fn open_v2(
         flag(rest, "--progress"),
         flag(rest, "--quiet") || flag(rest, "--json"),
     );
+    let secret = match key_path {
+        Some(path) => Some(load_secret_key(path)?),
+        None => None,
+    };
+    let key = match &secret {
+        Some(sk) => v2::container::OpenKey::Secret(sk),
+        None => v2::container::OpenKey::Password(pw),
+    };
     let t0 = std::time::Instant::now();
     let opened = if to_stdout {
         let mut sink = std::io::stdout().lock();
-        v2::container::open(&mut src, &mut sink, pw)?
+        v2::container::open_with_key(&mut src, &mut sink, &key)?
     } else {
         let mut dst = fs::OpenOptions::new()
             .write(true)
@@ -655,7 +881,7 @@ fn open_v2(
             .truncate(true)
             .open(out)
             .map_err(|e| Fail::io(format!("create {out}: {e}")))?;
-        let r = v2::container::open(&mut src, &mut dst, pw)?;
+        let r = v2::container::open_with_key(&mut src, &mut dst, &key)?;
         dst.sync_all()
             .map_err(|e| Fail::io(format!("fsync {out}: {e}")))?;
         r
@@ -683,9 +909,30 @@ fn open_v2(
 }
 
 /// `inspect` for KSV2: geometry, key mode and cost, without any secret.
-fn inspect_v2<R: Read + Seek>(src: &mut R) -> Result<(), Fail> {
+fn inspect_v2<R: Read + Seek>(src: &mut R, rest: &[String]) -> Result<(), Fail> {
     let index = v2::container::scan(src)?;
     let m = &index.marker;
+    if flag(rest, "--json") {
+        println!(
+            concat!(
+                "{{\"ok\":true,\"format\":\"KSV2\",\"k\":{},\"n\":{},\"present\":{},\"plaintext_size\":{},",
+                "\"chunk\":{},\"key_mode\":\"{}\",\"argon2_m\":{},\"argon2_t\":{},\"argon2_p\":{},",
+                "\"container_id\":\"{}\",\"openable\":{}}}"
+            ),
+            m.k,
+            m.n,
+            index.present,
+            m.plaintext_len,
+            m.chunk_len(),
+            if m.mode == v2::marker::MODE_PASSWORD { "password" } else { "recipients" },
+            m.kdf_m,
+            m.kdf_t,
+            m.kdf_p,
+            hex(&m.container_id),
+            index.present >= m.k as usize
+        );
+        return lost_status(index.present >= m.k as usize);
+    }
     println!("container   (KSV2)");
     println!(
         "  geometry     {} data + {} parity = {} shards",
@@ -902,17 +1149,17 @@ _ksv() {
     local cur prev
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local commands="seal open verify inspect repair shred armor dearmor self-update completion export-icon help"
+    local commands="seal open verify inspect repair shred armor dearmor keygen self-update completion export-icon help"
     case "$prev" in
         -o|--out|--password-file|--to|--count|--seed|--k|--parity)
             _filedir 2>/dev/null || COMPREPLY=( $(compgen -f -- "$cur") ); return ;;
         -p|--password) return ;;
         completion) COMPREPLY=( $(compgen -W "bash zsh fish powershell" -- "$cur") ); return ;;
-        seal|open|verify|inspect|repair|shred|armor|dearmor)
+        seal|open|verify|inspect|repair|shred|armor|dearmor|keygen)
             COMPREPLY=( $(compgen -f -- "$cur") ); return ;;
     esac
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "--out --password --password-file --k --parity --fast-kdf --force --armor --json --stdout --quiet --progress --dry-run --check --yes --to --count --seed --version --help" -- "$cur") ); return
+        COMPREPLY=( $(compgen -W "--out --password --password-file --k --parity --fast-kdf --force --armor --json --stdout --quiet --progress --dry-run --ksv2 --chunk --to --key --check --yes --count --seed --version --help" -- "$cur") ); return
     fi
     COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
 }
@@ -1081,12 +1328,36 @@ fn run() -> Result<(), Fail> {
                     "--dry-run",
                     "--ksv2",
                     "--chunk",
+                    "--to",
                 ],
             )?;
             let input = one_operand("seal", rest, &[])?;
             let out =
                 arg_val(rest, "-o", "--out").ok_or_else(|| Fail::usage("seal: missing -o"))?;
-            let pw = Zeroizing::new(password("seal", rest)?);
+            let to_specs = all_vals(rest, "--to");
+            if !to_specs.is_empty() && !flag(rest, "--ksv2") {
+                return Err(Fail::usage(
+                    "seal --to needs --ksv2: KSV1 has no recipient slots, and adding one to a \
+                     frozen format is how formats stop being frozen",
+                ));
+            }
+            if !to_specs.is_empty()
+                && (arg_val(rest, "-p", "--password").is_some()
+                    || arg_val(rest, "--password-file", "--password-file").is_some())
+            {
+                return Err(Fail::usage(
+                    "seal: --to and a password are two different key modes — pick one",
+                ));
+            }
+            let mut recipients = Vec::new();
+            for spec in &to_specs {
+                recipients.push(load_public_key(spec)?);
+            }
+            let pw = if recipients.is_empty() {
+                Zeroizing::new(password("seal", rest)?)
+            } else {
+                Zeroizing::new(String::new())
+            };
             let k: usize = arg_val(rest, "--k", "--k")
                 .unwrap_or_else(|| "8".into())
                 .parse()
@@ -1104,7 +1375,7 @@ fn run() -> Result<(), Fail> {
             ensure_writable(&out, rest)?;
 
             if flag(rest, "--ksv2") {
-                return seal_v2(&input, &out, pw.as_bytes(), k, parity, rest);
+                return seal_v2(&input, &out, pw.as_bytes(), k, parity, &recipients, rest);
             }
 
             warn_if_large("seal", &input);
@@ -1201,6 +1472,7 @@ fn run() -> Result<(), Fail> {
                     "--json",
                     "--progress",
                     "--dry-run",
+                    "--key",
                 ],
             )?;
             let input = one_operand("open", rest, &[])?;
@@ -1225,7 +1497,20 @@ fn run() -> Result<(), Fail> {
                 }
                 _ => {}
             }
-            let pw = Zeroizing::new(password("open", rest)?);
+            let key_path = arg_val(rest, "--key", "--key");
+            if key_path.is_some()
+                && (arg_val(rest, "-p", "--password").is_some()
+                    || arg_val(rest, "--password-file", "--password-file").is_some())
+            {
+                return Err(Fail::usage(
+                    "open: --key and a password are two key modes — pick one",
+                ));
+            }
+            let pw = if key_path.is_some() {
+                Zeroizing::new(String::new())
+            } else {
+                Zeroizing::new(password("open", rest)?)
+            };
             if let Some(out) = &out {
                 refuse_in_place("open", &input, out)?;
                 ensure_writable(out, rest)?;
@@ -1235,7 +1520,19 @@ fn run() -> Result<(), Fail> {
             // 100 GB container does not need 100 GB of RAM.
             if head_is_ksv2(&input)? {
                 let out_path = out.clone().unwrap_or_default();
-                return open_v2(&input, &out_path, pw.as_bytes(), to_stdout, rest);
+                return open_v2(
+                    &input,
+                    &out_path,
+                    pw.as_bytes(),
+                    key_path.as_deref(),
+                    to_stdout,
+                    rest,
+                );
+            }
+            if key_path.is_some() {
+                return Err(Fail::usage(
+                    "open --key: this is a KSV1 container — recipient keys exist only in KSV2",
+                ));
             }
 
             warn_if_large("open", &input);
@@ -1310,15 +1607,24 @@ fn run() -> Result<(), Fail> {
                     "--json",
                     "--quiet",
                     "--progress",
+                    "--key",
                 ],
             )?;
             let input = one_operand("verify", rest, &[])?;
-            let pw = Zeroizing::new(password("verify", rest)?);
+            let pw = if arg_val(rest, "--key", "--key").is_some() {
+                Zeroizing::new(String::new())
+            } else {
+                Zeroizing::new(password("verify", rest)?)
+            };
             warn_if_large("verify", &input);
             let mut prog = Progress::auto(
                 flag(rest, "--progress"),
                 flag(rest, "--quiet") || flag(rest, "--json"),
             );
+            if head_is_ksv2(&input)? {
+                let key_path = arg_val(rest, "--key", "--key");
+                return verify_v2(&input, pw.as_bytes(), key_path.as_deref(), rest);
+            }
             let raw = read_with_progress(&input, &mut prog)?;
             let buf = maybe_dearmor(&raw, &input)?;
             let report = inspect(&buf)?;
@@ -1387,6 +1693,8 @@ fn run() -> Result<(), Fail> {
         // `age -a` / `age -d` without the ceremony: two commands that only move
         // a container between its binary and its paste-safe form, for people who
         // sealed before deciding how to send the file.
+        "keygen" => keygen(rest),
+
         "armor" => {
             check_opts("armor", rest, &["-o", "--out", "--force", "--dry-run"])?;
             let input = one_operand("armor", rest, &[])?;
@@ -1437,7 +1745,7 @@ fn run() -> Result<(), Fail> {
             let raw = fs::read(&input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
             let buf = maybe_dearmor(&raw, &input)?;
             if buf.starts_with(&v2::marker::FP) {
-                return inspect_v2(&mut std::io::Cursor::new(buf));
+                return inspect_v2(&mut std::io::Cursor::new(buf), rest);
             }
             let r = inspect(&buf)?;
             if flag(rest, "--json") {
@@ -1492,6 +1800,13 @@ fn run() -> Result<(), Fail> {
                 &["-o", "--out", "--force", "--progress", "--dry-run"],
             )?;
             let input = one_operand("repair", rest, &[])?;
+            let out_repair =
+                arg_val(rest, "-o", "--out").ok_or_else(|| Fail::usage("repair: missing -o"))?;
+            refuse_in_place("repair", &input, &out_repair)?;
+            ensure_writable(&out_repair, rest)?;
+            if head_is_ksv2(&input)? {
+                return repair_v2(&input, &out_repair, rest);
+            }
             let out =
                 arg_val(rest, "-o", "--out").ok_or_else(|| Fail::usage("repair: missing -o"))?;
             refuse_in_place("repair", &input, &out)?;
@@ -1544,6 +1859,21 @@ fn run() -> Result<(), Fail> {
                 ],
             )?;
             let input = one_operand("shred", rest, &[])?;
+            if head_is_ksv2(&input)? {
+                let out_shred =
+                    arg_val(rest, "-o", "--out").ok_or_else(|| Fail::usage("shred: missing -o"))?;
+                refuse_in_place("shred", &input, &out_shred)?;
+                ensure_writable(&out_shred, rest)?;
+                let count: usize = arg_val(rest, "--count", "--count")
+                    .unwrap_or_else(|| "2".into())
+                    .parse()
+                    .map_err(|_| Fail::usage("shred: bad --count"))?;
+                let seed: u64 = arg_val(rest, "--seed", "--seed")
+                    .unwrap_or_else(|| "1".into())
+                    .parse()
+                    .map_err(|_| Fail::usage("shred: bad --seed"))?;
+                return shred_v2(&input, &out_shred, count, seed, rest);
+            }
             let out =
                 arg_val(rest, "-o", "--out").ok_or_else(|| Fail::usage("shred: missing -o"))?;
             let count: usize = arg_val(rest, "--count", "--count")

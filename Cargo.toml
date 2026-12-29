@@ -48,6 +48,8 @@ hkdf = "0.13"
 serde_json = { version = "1", optional = true }
 # Pinned to the last egui line that builds on the declared minimum (1.88).
 eframe = { version = "0.33", optional = true }
+ml-kem = "0.3.7"
+x25519-dalek = { version = "3", features = ["static_secrets"] }
 
 
 [dev-dependencies]

@@ -30,8 +30,21 @@ A second container format for anyone who asks for it. KSV1 stays the default and
 - `docs/KSV2-Format.md` — the implementable description, including what KSV2 deliberately does
   not do.
 
-Not in this step: `verify`/`repair`/`shred` for KSV2, recipient slots (hybrid X25519 +
-ML-KEM-768), armour for KSV2 in one pass, the window, completions.
+- **Recipient mode: hybrid X25519 + ML-KEM-768.** `ksv keygen` writes a `0600` secret key file
+  and a single-line public key; `seal --ksv2 --to <pub>` seals to one or up to sixteen of them;
+  `open --key` and `verify --key` open it. Neither half of the hybrid is trusted alone. A
+  stranger's key is exit `3` with a sentence, not a parse error.
+- **Per-fragment CRC32 table** in every shard, so damage is detected *before* the Reed-Solomon
+  decoder sees it — a bad fragment costs one fragment of one shard, not the shard. `ksv shred`
+  now produces honest bit rot on KSV2.
+- **`verify`, `repair`, `shred` and `inspect --json` work on KSV2.** `repair` counts shards
+  *readable* rather than present, and says how many it rebuilt.
+- `docs/KSV2-Format.md` now covers the key block, the recipient slot encoding, the key file
+  formats and the CRC table, and lists what KSV2 deliberately does not do.
+
+Not in this step: armour for KSV2 in one pass (`ksv armor` works, `seal --ksv2 --armor` refuses
+rather than buffering the whole file), adding a recipient to an existing container,
+`ksv passwd`, the window, completions for the new flags.
 
 ### Added (the competitor parity pass)
 

@@ -30,6 +30,7 @@ const INFO_COMMIT: &[u8] = b"KSV2 commitment v1";
 const INFO_PAYLOAD: &[u8] = b"KSV2 payload v1";
 const INFO_BLOCK: &[u8] = b"KSV2 key block v1";
 const INFO_HYBRID: &[u8] = b"KSV2 hybrid recipient v1";
+const INFO_COMMIT_DEK: &[u8] = b"KSV2 commitment (dek) v1";
 const COMMIT_LABEL: &[u8] = b"KSV2-COMMIT";
 
 /// A 32-byte secret that wipes itself.
@@ -105,6 +106,14 @@ pub fn recipient_keys(shared: &[u8], salt: &[u8; SALT_LEN]) -> RecipientKeys {
         keystore: hkdf32(ksk.as_ref(), salt, INFO_KEYSTORE),
         commit: hkdf32(ksk.as_ref(), salt, INFO_COMMIT),
     }
+}
+
+/// In recipient mode the commitment hangs off the DEK, not off a slot key:
+/// every recipient unwraps the same DEK, so one commitment in the header can be
+/// checked by all of them — a per-slot commitment would have had to be 16 bytes
+/// per recipient and would have told an outsider which slot is theirs.
+pub fn dek_commit_key(dek: &Secret, salt: &[u8; SALT_LEN]) -> Secret {
+    hkdf32(dek.as_ref(), salt, INFO_COMMIT_DEK)
 }
 
 /// The data key and the two subkeys that hang off it.

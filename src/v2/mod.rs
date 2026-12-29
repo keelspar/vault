@@ -22,6 +22,7 @@
 pub mod container;
 pub mod keys;
 pub mod marker;
+pub mod recipient;
 pub mod stream;
 
 /// Smallest chunk we will write or read: 4 KiB.

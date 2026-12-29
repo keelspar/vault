@@ -1474,7 +1474,10 @@ fn cli_ksv2_survives_shard_loss() {
     let n = u16::from_le_bytes([bytes[8 + 26], bytes[8 + 27]]) as usize;
     let shard_len =
         u32::from_le_bytes([bytes[8 + 32], bytes[8 + 33], bytes[8 + 34], bytes[8 + 35]]) as usize;
-    let block = 128 + shard_len + 16;
+    let chunk_log2 = bytes[8 + 30];
+    let chunk = 1usize << chunk_log2;
+    let stripes = shard_len / chunk;
+    let block = 128 + shard_len + 16 + stripes * 4;
     assert_eq!(bytes.len(), 8 + block * n);
 
     // Kill two parity shards: still openable.
@@ -1517,4 +1520,172 @@ fn cli_ksv2_survives_shard_loss() {
         .output()
         .unwrap();
     assert_eq!(st.status.code(), Some(4));
+}
+
+/// The whole point of recipient mode: the file is sealed to a public key, and
+/// the matching secret key opens it — no password in the room at all.
+#[test]
+fn cli_ksv2_recipients() {
+    let dir = scratch("ksv2-recipient");
+    let alice = dir.join("alice.key");
+    let bob = dir.join("bob.key");
+    for k in [&alice, &bob] {
+        let st = Command::new(ksv())
+            .args(["keygen", "-o"])
+            .arg(k)
+            .output()
+            .unwrap();
+        assert!(
+            st.status.success(),
+            "{}",
+            String::from_utf8_lossy(&st.stderr)
+        );
+        assert!(std::path::Path::new(&format!("{}.pub", k.display())).exists());
+    }
+
+    let input = dir.join("note.bin");
+    let data: Vec<u8> = (0..70_000u32).map(|i| (i % 247) as u8).collect();
+    std::fs::write(&input, &data).unwrap();
+    let container = dir.join("note.ksv2");
+
+    let st = Command::new(ksv())
+        .arg("seal")
+        .arg(&input)
+        .arg("-o")
+        .arg(&container)
+        .args([
+            "--ksv2",
+            "--force",
+            "--to",
+            &format!("{}.pub", alice.display()),
+        ])
+        .arg("--to")
+        .arg(format!("{}.pub", bob.display()))
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+
+    for (key, who) in [(&alice, "alice"), (&bob, "bob")] {
+        let out = dir.join(format!("{who}.bin"));
+        let st = Command::new(ksv())
+            .arg("open")
+            .arg(&container)
+            .arg("-o")
+            .arg(&out)
+            .args(["--key"])
+            .arg(key)
+            .arg("--force")
+            .output()
+            .unwrap();
+        assert!(
+            st.status.success(),
+            "{who}: {}",
+            String::from_utf8_lossy(&st.stderr)
+        );
+        assert_eq!(std::fs::read(&out).unwrap(), data);
+    }
+
+    // A stranger's key is exit 3 with a sentence, not a panic.
+    let stranger = dir.join("stranger.key");
+    assert!(Command::new(ksv())
+        .args(["keygen", "-o"])
+        .arg(&stranger)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let st = Command::new(ksv())
+        .arg("open")
+        .arg(&container)
+        .arg("-o")
+        .arg(dir.join("no.bin"))
+        .arg("--key")
+        .arg(&stranger)
+        .arg("--force")
+        .output()
+        .unwrap();
+    assert_eq!(st.status.code(), Some(3));
+}
+
+/// `shred` then `repair` then `open`: the loop a person runs to prove their own
+/// backups work before they need them.
+#[test]
+fn cli_ksv2_shred_repair_open() {
+    let dir = scratch("ksv2-shred");
+    let input = dir.join("data.bin");
+    let data: Vec<u8> = (0..250_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&input, &data).unwrap();
+    let container = dir.join("c.ksv2");
+    let st = Command::new(ksv())
+        .arg("seal")
+        .arg(&input)
+        .arg("-o")
+        .arg(&container)
+        .args(["-p", "pass", "--fast-kdf", "--ksv2", "--force"])
+        .output()
+        .unwrap();
+    assert!(st.status.success());
+
+    let st = Command::new(ksv())
+        .arg("verify")
+        .arg(&container)
+        .args(["-p", "pass"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    assert!(String::from_utf8_lossy(&st.stdout).contains("KSV2"));
+
+    let damaged = dir.join("damaged.ksv2");
+    let st = Command::new(ksv())
+        .arg("shred")
+        .arg(&container)
+        .arg("-o")
+        .arg(&damaged)
+        .args(["--count", "2", "--seed", "9", "--force"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+
+    let healed = dir.join("healed.ksv2");
+    let st = Command::new(ksv())
+        .arg("repair")
+        .arg(&damaged)
+        .arg("-o")
+        .arg(&healed)
+        .arg("--force")
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+
+    let out = dir.join("out.bin");
+    let st = Command::new(ksv())
+        .arg("open")
+        .arg(&healed)
+        .arg("-o")
+        .arg(&out)
+        .args(["-p", "pass", "--force"])
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), data);
 }

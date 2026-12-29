@@ -3,12 +3,14 @@
 ```
 ksv seal     <in>     -o <out.ksv> [password] [--k 8] [--parity 3] [--fast-kdf] [--armor]
                       [--quiet] [--json] [--progress] [--dry-run]
-ksv open     <in.ksv> (-o <out> | --stdout) [password] [--force] [--quiet] [--json]
-                      [--progress] [--dry-run]
+                      [--ksv2 [--chunk 65536] [--to <pub>]…]
+ksv open     <in.ksv> (-o <out> | --stdout) [password | --key <file>] [--force] [--quiet]
+                      [--json] [--progress] [--dry-run]
 ksv verify   <in.ksv> [password] [--quiet] [--json] [--progress]
 ksv inspect  <in.ksv> [--json] [--quiet]
 ksv repair   <in.ksv> -o <healed.ksv> [--force] [--progress] [--dry-run]
 ksv shred    <in.ksv> -o <damaged.ksv> --count 3 [--seed 7] [--force] [--progress] [--dry-run]
+ksv keygen   [-o <ksv.key>] [--force] [--quiet] [--json]
 ksv armor    <in.ksv> [-o <out.asc>] [--force] [--dry-run]
 ksv dearmor  <in.asc> [-o <out.ksv>] [--force] [--dry-run]
 ksv completion <bash|zsh|fish|powershell>
@@ -338,6 +340,51 @@ no integrity of its own — it only makes the bytes survive an email client, a c
 terminal paste. `ksv dearmor` on a file that is not armoured is a usage error (exit `2`)
 rather than a silent copy. Both commands default the output name (`vault.ksv` → `vault.asc`
 and back) and refuse to overwrite an existing file without `--force`.
+
+## KSV2: `--ksv2`, `ksv keygen`, `--to`, `--key`
+
+KSV2 is the second container format. `ksv seal` still writes KSV1 unless `--ksv2` is given, and
+`ksv open` reads both without being told which. The differences that show up on the command
+line:
+
+| | KSV1 (default) | KSV2 (`--ksv2`) |
+|---|---|---|
+| Key derivation | Argon2id → one key for everything | Argon2id 256 MiB → HKDF subkeys |
+| Header | CRC32 | authenticated as AAD |
+| Wrong password check | 64-bit key id | 128-bit commitment |
+| Memory for a 400 MB file | ~2.5 GB | **10 MB**, measured both ways |
+| Key modes | password | password or recipients (X25519 + ML-KEM-768) |
+| `repair` needs the password | no | no (it never did) |
+
+**Sealing to a public key** — no password to share, and post-quantum resistant:
+
+```bash
+ksv keygen -o alice.key                      # writes alice.key (0600) and alice.key.pub
+ksv seal backup.tar -o backup.ksv --ksv2 --to alice.key.pub --to bob.key.pub
+ksv open backup.ksv -o backup.tar --key alice.key
+```
+
+`--to` takes either a path to a `.pub` file or the `ksvpub1…` line itself, and repeats for each
+recipient (up to 16). The key block holds one slot per recipient, all wrapping the same data key,
+so any one of them opens the file without knowing who else can. `ksv keygen` prints the
+fingerprint — 16 hex characters — which is what two people compare when they want to be sure
+they are talking about the same key.
+
+`--to` and `-p` are refused together: a container that opens with either would have to be
+trusted at the strength of the weaker one. The same goes for `--key` and `-p` on `open`.
+
+`verify`, `repair`, `shred` and `inspect` all understand KSV2. `repair` reports shards
+*readable* rather than present, because a shard whose marker survived and whose payload did not
+is present on disk and useless.
+
+### Sizes
+
+| | |
+|---|---|
+| recipient public key line | ~1.6 KB (1184-byte ML-KEM key + 32-byte X25519 key) |
+| secret key file | 195 bytes (seeds, not expanded keys) |
+| per-recipient overhead in a container | 1195 bytes |
+| per-shard overhead | 128 (marker) + 16 (SHA-256) + 4 per stripe fragment |
 
 ## `ksv self-update`
 

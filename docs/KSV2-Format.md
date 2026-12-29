@@ -4,7 +4,9 @@ Implementable description of the second container format. KSV1 stays frozen and 
 document is the whole contract for everything written with `--ksv2`.
 
 > **Status: draft.** Nothing in this file is a promise until a `v0.2.0` tag exists. The layout
-> below is what the code in `src/v2/` implements today.
+> below is what the code in `src/v2/` implements today — and it changed once already during the
+> beta line (the per-fragment CRC table was added after it became clear a shard could be damaged
+> in a way only the AEAD noticed, after the codec had already used it).
 
 ## Why a second format
 
@@ -29,13 +31,18 @@ produces damage that looks like bit rot.
 
 ```
 container := fingerprint(8) shard(0) shard(1) … shard(n-1)
-shard     := marker(128) payload(shard_len) payload_digest(16)
+shard     := marker(128) payload(shard_len) payload_digest(16) crc_table(stripes × 4)
+stripes   := shard_len ÷ chunk_len
 ```
 
 - `fingerprint` — `89 4B 53 56 32 0D 0A 1A` (`\x89KSV2\r\n\x1a`).
 - `payload` — one shard's share of the **body**, produced by Reed-Solomon over GF(256) exactly
   as in KSV1 (systematic: the first `k` shards are the body itself, split evenly).
 - `payload_digest` — the first 16 bytes of `SHA-256(payload)`, for this shard alone.
+- `crc_table` — CRC32 (IEEE) of every `chunk_len`-byte fragment of the payload, in order. A
+  reader checks a fragment's CRC *before* handing it to the codec, so damage costs one fragment
+  of one shard instead of poisoning the whole reconstruction. KSV1 had a single CRC over the
+  whole shard, which was coarser: one bad byte discarded everything the shard held.
 
 ```
 body        := key_block(key_slot_len) ‖ stream_ciphertext
@@ -111,11 +118,15 @@ stronger of the two.
 ```
 shared  := x25519(ephemeral_secret, recipient_x25519_public) || mlkem768_shared_secret
 ksk     := HKDF(salt, shared, "KSV2 hybrid recipient v1")          32 bytes
-commit_key := HKDF(salt, ksk, "KSV2 commitment v1")                32 bytes
+keystore_key := HKDF(salt, ksk, "KSV2 keystore key v1")            32 bytes
 ```
 
-The commitment is computed exactly as in password mode, so an inspector without any secret
-still learns nothing, and a recipient who unwraps the wrong slot fails on the same check.
+In recipient mode the commitment hangs off the **DEK**, not off a slot key:
+`commit_key := HKDF(salt, dek, "KSV2 commitment (dek) v1")`. Every recipient unwraps the same
+DEK, so one 16-byte field can be checked by all of them; a per-slot commitment would have
+needed 16 bytes per recipient and would have told an outsider which slot is theirs. The cost is
+that the check happens after the unwrap rather than before it — in recipient mode the wrong key
+fails on the slot AEAD first, with exit code `3` and a sentence naming the fingerprint.
 
 ### Payload and key block
 
@@ -198,6 +209,30 @@ patched into the marker at the end of each shard.
   `KdfLimits` rather than run, because the cost of an attacker-chosen KDF is paid by the person
   opening the file.
 - Defaults on write: `m = 262144` KiB (256 MiB), `t = 3`, `p = 1`, `chunk_len = 64 KiB`.
+
+## Keys on disk
+
+```
+secret key file            public key                     fingerprint
+-----BEGIN KSV SECRET KEY-----   ksvpub1<base64>          first 8 bytes of
+base64(1 ‖ x25519_sk(32) ‖                                   SHA-256("KSV2 recipient
+       mlkem_seed(64))                                       fingerprint v1" ‖ pk), hex
+-----END KSV SECRET KEY-----
+```
+
+The secret key file holds *seeds*, not expanded keys: 97 bytes of key material behind a 200-byte
+text wrapper, so it survives being mailed, pasted or copied between machines without a
+"binary file" warning. It is created mode `0600` at `open(2)` time rather than chmod-ed
+afterwards — between create and chmod there is a window, and a key file does not get one.
+
+The public key is a single line, about 1.6 KB: `ksvpub1` plus base64 of
+`1 ‖ x25519_pk(32) ‖ mlkem_ek(1184)`. The fingerprint is what two people compare out loud;
+it is short enough to read over the phone and long enough (64 bits) that guessing it is not a
+strategy.
+
+A slot can also be *appended* later without touching the payload — the key block is at the head
+of the coded body, so adding a recipient rewrites the first stripe and no more. (Not implemented
+yet; the layout allows it.)
 
 ## Compatibility
 

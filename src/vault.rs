@@ -51,6 +51,10 @@ pub enum Error {
     Kdf(String),
     /// An I/O failure inside the library (streaming reads and writes).
     Io(String),
+    /// A key file, a public key or a key slot that is not what it claims to be.
+    Key(String),
+    /// A well-formed key that simply is not one of this container's recipients.
+    WrongKey(String),
     /// The container asks for Argon2 parameters this build will not run.
     KdfLimits {
         m_cost: u32,
@@ -80,6 +84,8 @@ impl fmt::Display for Error {
             Error::Corrupt => write!(f, "container is corrupt or was tampered with"),
             Error::Kdf(s) => write!(f, "key derivation failed: {s}"),
             Error::Io(s) => write!(f, "I/O error: {s}"),
+            Error::Key(s) => write!(f, "{s}"),
+            Error::WrongKey(s) => write!(f, "{s}"),
             Error::KdfLimits {
                 m_cost,
                 t_cost,
