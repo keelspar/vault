@@ -7,6 +7,83 @@ incrementing the minor version.
 
 ## [Unreleased]
 
+## [0.1.1] — 2026-12-26
+
+A bug-fix release with one new command. Everything below came out of an
+independent stress run against `0.1.0-beta.1` … `0.1.0`: no panic and no hang in
+any of the five versions, byte-identical KSV2 output, and twenty-five KSV1
+containers from the older betas that all opened here. The findings were not the
+dramatic kind — they were the kind that make a tool lie quietly:
+
+### Added — `ksv passwd`
+
+Changing a password is the one operation every tool of this sort has and this one
+did not: `cryptsetup luksChangeKey`, `age -p` re-encrypting, `gpg --edit-key
+passwd`. Doing it by hand meant `open` to a temporary file and `seal` back, which
+leaves the plaintext on the disk in between — exactly what the tool exists to
+avoid.
+
+```
+ksv passwd vault.ksv -p <old> --new-password <new>       # in place
+ksv passwd vault.ksv -o new.ksv -p <old> --new-password - # new one from stdin
+```
+
+- **The plaintext never touches the disk.** KSV2 is re-keyed through a bounded
+  pipe: the decryptor and the sealer are two threads on a four-stripe channel, so
+  a 2 GiB container does not become 2 GiB of resident memory. KSV1 is decrypted
+  in memory, because a KSV1 container is in memory by design already.
+- **Nothing else changes.** The geometry, the chunk size and the Argon2id cost
+  are read from the existing marker and written back unchanged; a password change
+  must not quietly downgrade the KDF.
+- **Re-keying repairs as a side effect.** Rebuilt shards from parity during
+  decryption end up in the new container, so a file that was still readable
+  comes out whole.
+- `--new-password-file`, `-o`, `--force`, `--quiet`, `--json`; refuses a
+  container sealed to recipients (no password to change) and a still-armoured one
+  (dearmour first), with a sentence rather than a traceback.
+- Completions for bash, zsh, fish and PowerShell list the new command.
+
+### Changed — `inspect` says what it measured, and `--deep` measures more
+
+`inspect` counted a shard as present when its **marker** was intact. A shredded
+KSV2 container therefore reported `10/10 present` while every payload was zeros —
+`repair` was honest about the same file, which made the two disagree. Two changes:
+
+- the line now reads `markers 10/10 intact` in KSV1 and KSV2, and JSON gains
+  `"readable": null` next to `"present"`, so a script can see that the payloads
+  were not looked at;
+- **`ksv inspect --deep`** reads every payload and reports how many are actually
+  readable, and the exit code and the `openable`/`status` line follow that count.
+  It costs one pass over the file and no key derivation — the same split as
+  `gpg --list-keys` versus `gpg --check-sigs`. The cheap check stays the default,
+  because it is what a backup script wants to run every night.
+
+### Fixed — a failed `open` left a zero-byte file behind (KSV2)
+
+KSV1 already wrote through a temporary file; KSV2 opened the destination
+directly, so a wrong password left a 0-byte file where the plaintext should have
+been. That is a file that looks like the decryption of an empty secret. `open`
+now streams into a temporary file in the same directory and renames it only after
+the last chunk authenticated — on a wrong password (exit 3) or too few shards
+(exit 4) nothing appears, and `--force` over an existing file leaves the existing
+bytes untouched.
+
+### Changed — the console says something about a weak password
+
+`ksv seal -p a` was accepted in silence, while the GUI refused it — the two front
+ends disagreed about the same file. The CLI now prints one line naming the reason
+(shorter than twelve characters, a single repeated character, a straight run, or a
+common password) and seals anyway: a refusal would be wrong for generated values
+piped in from a script. `--quiet` and `--json` silence it.
+
+### Fixed — a rate-limited `self-update` explains itself
+
+`self-update --check` against api.github.com fails with 403 once the anonymous
+limit of 60 requests an hour is spent for the address, which on a shared
+connection happens without anything being broken. The error now says so, mentions
+`GITHUB_TOKEN`, and still never writes anything. A 404 points at `--to <tag>`
+instead.
+
 ### Fixed — recipient mode, one half of the hybrid
 
 - **A low-order X25519 public key is now refused instead of quietly weakening the

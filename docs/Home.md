@@ -39,6 +39,7 @@ ever touches ciphertext.
 ```bash
 ksv seal secret.db -o vault.ksv -p "passphrase" --k 8 --parity 3
 ksv shred vault.ksv -o damaged.ksv --count 3 --seed 7   # destroy 3 of 11 shards
+ksv passwd vault.ksv -p 'old' --new-password 'new'     # re-key: plaintext never hits the disk
 ksv inspect damaged.ksv                                  # 8/11 present — openable
 ksv open damaged.ksv -o restored.db -p "passphrase"      # byte-identical
 ksv verify damaged.ksv -p "passphrase"                   # openable? writes nothing

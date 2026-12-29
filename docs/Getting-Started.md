@@ -125,6 +125,7 @@ opens.
 
 ```bash
 ksv shred vault.ksv -o damaged.ksv --count 3 --seed 7   # wipe 3 of 11 shards
+ksv passwd vault.ksv -p 'old' --new-password 'new'     # re-key: plaintext never hits the disk
 ksv inspect damaged.ksv                                 # present 8/11, openable
 ksv open damaged.ksv -o restored.db -p 'my passphrase'
 ksv repair damaged.ksv -o healed.ksv                    # no password needed

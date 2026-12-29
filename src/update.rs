@@ -91,14 +91,34 @@ impl Fetch for Curl {
                 _ => UpdateError::Io(format!("could not run curl: {e}")),
             })?;
         if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(UpdateError::Network(format!(
-                "download failed ({url}): {}",
-                err.trim()
-            )));
+            return Err(curl_failure(url, &String::from_utf8_lossy(&out.stderr)));
         }
         Ok(out.stdout)
     }
+}
+
+/// Turn curl's stderr into something a user can act on.
+///
+/// The one that bites is 403: api.github.com answers 60 requests an hour to an
+/// anonymous address, and a shared or busy connection reaches that limit without
+/// anything actually being broken. Saying "403" and stopping there sends people
+/// looking for a bug in the tool.
+fn curl_failure(url: &str, stderr: &str) -> UpdateError {
+    let text = stderr.trim();
+    if text.contains("403") || text.to_ascii_lowercase().contains("rate limit") {
+        return UpdateError::Network(format!(
+            "GitHub refused the request ({url}): the anonymous rate limit is 60 requests an \
+             hour for the whole address, and it is spent. Nothing is wrong with this build. \
+             Wait, or set GITHUB_TOKEN and try again. ({text})"
+        ));
+    }
+    if text.contains("404") {
+        return UpdateError::Network(format!(
+            "no such release asset ({url}). If you passed --to, check the tag; otherwise the \
+             release may still be publishing. ({text})"
+        ));
+    }
+    UpdateError::Network(format!("download failed ({url}): {text}"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -720,5 +740,27 @@ mod tests {
         assert!(!out.up_to_date);
         assert!(out.installed_to.is_none());
         assert!(out.sha256.is_none());
+    }
+
+    #[test]
+    fn a_rate_limited_response_explains_itself() {
+        let e = curl_failure(
+            "https://api.github.com/repos/keelspar/vault/releases/latest",
+            "curl: (22) The requested URL returned error: 403",
+        );
+        let text = format!("{e}");
+        assert!(text.contains("rate limit"), "{text}");
+        assert!(text.contains("GITHUB_TOKEN"), "{text}");
+    }
+
+    #[test]
+    fn other_failures_keep_curl_s_own_words() {
+        let e = curl_failure(
+            "https://example.invalid/x",
+            "curl: (6) Could not resolve host",
+        );
+        let text = format!("{e}");
+        assert!(text.contains("Could not resolve host"), "{text}");
+        assert!(!text.contains("rate limit"), "{text}");
     }
 }

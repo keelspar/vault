@@ -1,4 +1,4 @@
-.TH KSV 1 "2026-12-26" "ksv 0.1.0" "User Commands"
+.TH KSV 1 "2026-12-26" "ksv 0.1.1" "User Commands"
 .SH NAME
 ksv \- seal a file into an encrypted container that survives losing shards
 .SH SYNOPSIS
@@ -37,6 +37,7 @@ ksv \- seal a file into an encrypted container that survives losing shards
 .B ksv inspect
 .I in.ksv
 .RB [ \-\-json ]
+.RB [ \-\-deep ]
 .br
 .B ksv repair
 .I in.ksv
@@ -59,6 +60,14 @@ ksv \- seal a file into an encrypted container that survives losing shards
 .I n
 .RB [ \-\-seed
 .IR n ]
+.br
+.B ksv passwd
+.I in.ksv
+.RI [ \-o " out.ksv" ]
+.RB \-p
+.IR old
+.B \-\-new\-password
+.I new
 .br
 .B ksv completion
 .RB { bash | zsh | fish | powershell }
@@ -84,6 +93,12 @@ of them.
 .PP
 The password is stretched with Argon2id. The plaintext never touches the disk:
 the container is read into memory, opened there, and written out once.
+.PP
+.B ksv passwd
+re\-keys a container: it decrypts, seals again with the new password, and leaves
+nothing on the disk in between. KSV2 is re\-keyed through a bounded pipe, so memory
+stays at one stripe; shard count, parity, chunk size and Argon2id cost are copied from
+the existing container, and shards rebuilt from parity on the way land in the new file.
 .SH PASSWORDS
 Three ways, in decreasing order of safety:
 .RS
@@ -137,6 +152,21 @@ no summary. Errors still go to stderr.
 .TP
 .B \-\-password\-file " " \fIpath\fR
 read the password from the first line of a file.
+.TP
+.BI \-\-new\-password " " new
+.RB ( passwd
+only) the new password; a single
+.B \-
+reads it from stdin.
+.TP
+.B \-\-new\-password\-file " " \fIpath\fR
+.RB ( passwd
+only) read the new password from the first line of a file.
+.TP
+.B \-\-deep
+.RB ( inspect
+only) read every shard payload and report how many are still readable, instead of
+counting markers. Costs one pass over the file and no key derivation.
 .TP
 .BI \-\-count " " n ", " \-\-seed " " n
 .RB ( armor

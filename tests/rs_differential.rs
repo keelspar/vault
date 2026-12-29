@@ -59,8 +59,8 @@ fn mat_mul(a: &[Vec<u8>], b: &[Vec<u8>]) -> Vec<Vec<u8>> {
     for (r, row) in out.iter_mut().enumerate() {
         for (c, cell) in row.iter_mut().enumerate() {
             let mut acc = 0u8;
-            for i in 0..inner {
-                acc ^= mul(a[r][i], b[i][c]);
+            for (i, cell) in b.iter().enumerate().take(inner) {
+                acc ^= mul(a[r][i], cell[c]);
             }
             *cell = acc;
         }

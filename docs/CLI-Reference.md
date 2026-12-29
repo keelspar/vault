@@ -7,9 +7,11 @@ ksv seal     <in>     -o <out.ksv> [password] [--k 8] [--parity 3] [--fast-kdf] 
 ksv open     <in.ksv> (-o <out> | --stdout) [password | --key <file>] [--force] [--quiet]
                       [--json] [--progress] [--dry-run]
 ksv verify   <in.ksv> [password] [--quiet] [--json] [--progress]
-ksv inspect  <in.ksv> [--json] [--quiet]
+ksv inspect  <in.ksv> [--json] [--quiet] [--deep]
 ksv repair   <in.ksv> -o <healed.ksv> [--force] [--progress] [--dry-run]
 ksv shred    <in.ksv> -o <damaged.ksv> --count 3 [--seed 7] [--force] [--progress] [--dry-run]
+ksv passwd   <in.ksv> [-o <out.ksv>] -p <old> (--new-password <new> | --new-password-file <f>)
+                      [--force] [--quiet] [--json]
 ksv keygen   [-o <ksv.key>] [--force] [--quiet] [--json]
 ksv armor    <in.ksv> [-o <out.asc>] [--force] [--dry-run]
 ksv dearmor  <in.asc> [-o <out.ksv>] [--force] [--dry-run]
@@ -96,7 +98,9 @@ looks like a success. The directory entry is flushed too, or the rename itself c
 undone by a power cut while the data is already on the platter.
 
 Output files get mode `0600` on Unix whatever the umask says, and the temporary file is
-removed on every failure path. Devices and pipes (`-o /dev/null`, `-o /dev/stdout`) are
+removed on every failure path. This is true of `open` in both formats: a wrong password
+leaves nothing behind, and `--force` over an existing file leaves the existing bytes
+alone until the last chunk authenticates. Devices and pipes (`-o /dev/null`, `-o /dev/stdout`) are
 written straight through: they have no name to rename and no mode to set.
 
 ---
@@ -211,7 +215,7 @@ container   vault.ksv
   geometry     8 data + 3 parity = 11 shards
   shard size   262158 bytes
   plaintext    2097152 bytes
-  present      11/11
+  markers      11/11 intact (the payloads are checked by `ksv verify`)
   missing      []
   damage       0.0%
   key id       4649b29324e747fd
@@ -223,10 +227,37 @@ container   vault.ksv
 | `geometry` | `k` data shards, `parity` extra shards, `n` total |
 | `shard size` | bytes of payload per shard |
 | `plaintext` | original file size, from the marker |
-| `present` / `missing` | which shard indices survived |
+| `markers` / `missing` | which shard indices still carry a marker. A marker survives a shredded payload, so this is a cheap count, not a promise: `--deep` reads the payloads |
 | `damage` | `missing / n` as a percentage |
 | `key id` | 8-byte key check value — identifies the password without revealing it |
 | `status` | `openable — enough shards survive`, or `LOST — not enough shards` |
+
+### `--deep`: measure the payloads, not the markers
+
+`inspect` on its own reads markers, because a backup script runs it every night and
+neither the password nor a full read should be required for that. A shredded shard keeps
+its marker, though, so a container with every payload zeroed can honestly say `11/11
+intact`. `--deep` reads every shard and counts the ones whose payload digest still
+matches:
+
+```bash
+ksv inspect damaged.ksv --deep
+```
+
+```
+  markers      11/11 shards with an intact marker
+  readable     8/11 shards (payload digest checked)
+  status       openable
+```
+
+It costs one pass over the file and no key derivation — the same split as `gpg
+--list-keys` against `gpg --check-sigs`. With `--deep` the `status` line and the exit
+code follow `readable`, and `--json` gains the field (`null` means "not checked", which is
+different from a number):
+
+```json
+{"ok":true,"format":"KSV2","k":8,"n":11,"present":11,"readable":8, …,"openable":true}
+```
 
 Two extra fields can appear:
 
@@ -316,6 +347,44 @@ erase tool and must not be used as one.
 The summary reports shards actually destroyed, not shards asked for: `--count 999999` on a
 10-shard container prints `shredded 10 of 10 shard(s)`. `--count 0` is a usage error, and a
 file with no valid shards is an error (exit `1`) rather than a no-op reported as success.
+
+## `ksv passwd`
+
+Change the password of a container without decrypting it to a temporary file and sealing
+it back by hand — the step that leaves the plaintext on the disk in between.
+
+```bash
+ksv passwd vault.ksv -p 'old passphrase' --new-password 'new passphrase'   # in place
+ksv passwd vault.ksv -o rekeyed.ksv -p 'old' --new-password-file new.txt   # separate file
+openssl rand -base64 24 | ksv passwd vault.ksv -p 'old' --new-password -    # from a pipe
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-o, --out` | the input file | where the re-keyed container goes |
+| `-p, --password` | prompt | the **old** password (`-` reads stdin) |
+| `--new-password` | — | the new password (`-` reads stdin) |
+| `--new-password-file` | — | the new password from the first line of a file |
+| `--force` | off | allow writing over an existing file |
+| `--quiet`, `--json` | off | as everywhere else |
+
+What it does, and what it deliberately does not do:
+
+- **The plaintext is never written.** KSV2 goes through a bounded pipe — the decryptor
+  and the sealer run as two threads on a four-stripe channel — so memory stays at the
+  stripe size whatever the container weighs. KSV1 is decrypted in memory, which is how
+  KSV1 works anyway.
+- **Nothing else changes.** Shard count, parity, chunk size and Argon2id cost are read
+  from the existing marker and written back unchanged. Re-keying must not silently
+  downgrade the KDF.
+- **A damaged container is healed on the way.** Shards rebuilt from parity during
+  decryption end up in the new file, so a container that was still readable comes out
+  whole; `ksv inspect --deep` before and after shows the difference.
+- **It refuses what it cannot honestly do:** a container sealed to recipients has no
+  password to change (exit `2`, re-seal it to the recipients), an armoured container
+  should be dearmoured first (exit `2`), and a container with too few readable shards
+  reports exit `4` and writes nothing.
+- If the new password equals the old one it is a usage error rather than a silent no-op.
 
 ## `ksv armor` and `ksv dearmor`
 

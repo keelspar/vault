@@ -1003,7 +1003,14 @@ pub fn repair_bytes(buf: &[u8]) -> Result<(Vec<u8>, RepairReport), Error> {
 
 /// Which present shards are actually readable: marker intact and every fragment
 /// CRC matching. `repair` needs this to say what it did.
-fn index_shard_health<R: Read + Seek>(src: &mut R, index: &Index) -> Result<Vec<bool>, Error> {
+/// Which shards are actually readable: marker intact *and* payload matching its
+/// digest and CRCs. A shard whose marker survived a `shred` and whose payload
+/// did not is present on disk and useless, so anything that reports on the state
+/// of a container has to be able to tell those apart.
+///
+/// Costs one pass over the payloads and no key derivation, which is why `repair`
+/// can answer it without a password and `inspect` only does it when asked.
+pub fn index_shard_health<R: Read + Seek>(src: &mut R, index: &Index) -> Result<Vec<bool>, Error> {
     let m = &index.marker;
     let stripes_n = stripes(m) as usize;
     let mut health = vec![false; m.n as usize];

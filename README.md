@@ -189,9 +189,10 @@ of publication.
 ksv seal     <in>     -o <out.ksv> [password] [--k 8] [--parity 3] [--fast-kdf] [--armor]
 ksv open     <in.ksv> (-o <out> | --stdout) [password]
 ksv verify   <in.ksv> [password]              # is it still openable? writes nothing
-ksv inspect  <in.ksv> [--json]
+ksv inspect  <in.ksv> [--json] [--deep]         # --deep reads payloads, not just markers
 ksv repair   <in.ksv> -o <healed.ksv>         # no password — ciphertext only
 ksv shred    <in.ksv> -o <damaged.ksv> --count 3 [--seed 7]
+ksv passwd   <in.ksv> -p <old> --new-password <new>   # re-key, in place, plaintext never on disk
 ksv completion <bash|zsh|fish|powershell>
 ksv export-icon <file.png>
 ksv --selftest                                 # does this binary work here?

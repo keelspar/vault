@@ -30,6 +30,7 @@ USAGE:
   ksv inspect <in.ksv> [--json] [--quiet]
   ksv repair <in.ksv> -o <out.ksv>
   ksv shred <in.ksv> -o <damaged.ksv> --count 2 [--seed 7]
+  ksv passwd <in.ksv> [-o <out.ksv>] -p <old> --new-password <new>
   ksv self-update [--check] [--yes] [--to <tag>]
   ksv completion <bash|zsh|fish|powershell>
   ksv export-icon <icon.png>
@@ -179,6 +180,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--to",
     "--chunk",
     "--key",
+    "--new-password",
+    "--new-password-file",
 ];
 
 /// Refuse more than one operand: `ksv seal a.txt b.txt -o out.ksv` silently
@@ -213,6 +216,25 @@ fn one_operand(cmd: &str, rest: &[String], value_flags: &[&str]) -> Result<Strin
 
 /// Password from `--password-file`, from stdin via `-p -`, or from `-p <value>`.
 /// Never echoed, never trimmed except for the trailing newline.
+/// Say something about a weak password, then do what the user asked.
+///
+/// A refusal here would be wrong: scripts pass generated values, and the console
+/// is not the place to argue with somebody who has a reason. But a one-line
+/// warning costs nothing and lands before the file exists, which is the only
+/// moment it can still change the outcome. `--quiet` and `--json` silence it,
+/// because both mean "I am not reading stderr".
+fn warn_weak_password(pw: &str, rest: &[String]) {
+    if flag(rest, "--quiet") || flag(rest, "--json") {
+        return;
+    }
+    if let Some(reason) = ksv::policy::refusal(pw) {
+        eprintln!("warning: {reason}");
+        eprintln!(
+            "         (sealing anyway — this is a warning, not a refusal; --quiet silences it)"
+        );
+    }
+}
+
 fn password(cmd: &str, rest: &[String]) -> Result<String, Fail> {
     // Two sources at once is a mistake, not a preference: silently taking one
     // of them means the user believes the other password was used.
@@ -681,7 +703,7 @@ fn verify_v2(input: &str, pw: &[u8], key_path: Option<&str>, rest: &[String]) ->
         opened.plaintext_len
     );
     println!(
-        "  shards         {}/{} present",
+        "  shards         {}/{} markers intact (payloads were read to decrypt, so this is real)",
         index.present, index.marker.n
     );
     println!("  time           {:.1} ms", dt.as_secs_f64() * 1000.0);
@@ -880,16 +902,39 @@ fn open_v2(
         let mut sink = std::io::stdout().lock();
         v2::container::open_with_key(&mut src, &mut sink, &key)?
     } else {
-        let mut dst = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(out)
-            .map_err(|e| Fail::io(format!("create {out}: {e}")))?;
-        let r = v2::container::open_with_key(&mut src, &mut dst, &key)?;
-        dst.sync_all()
-            .map_err(|e| Fail::io(format!("fsync {out}: {e}")))?;
-        r
+        // Written through a temporary file and renamed into place. Opening
+        // straight into the destination left a zero-byte file behind whenever
+        // the password was wrong — the destination looked like a result.
+        let mut crypto: Option<Error> = None;
+        let mut opened: Option<v2::container::Opened> = None;
+        let written = ksv::output::write_atomic(
+            std::path::Path::new(out),
+            flag(rest, "--force"),
+            true,
+            |file| match v2::container::open_with_key(&mut src, file, &key) {
+                Ok(o) => {
+                    opened = Some(o);
+                    Ok(())
+                }
+                Err(e) => {
+                    crypto = Some(e);
+                    Err(String::new())
+                }
+            },
+        );
+        // A cryptographic failure explains itself better than the write failure
+        // it caused, and it carries the exit code the contract promises: 3 for a
+        // wrong password or key, 4 for too few shards.
+        if let Some(e) = crypto {
+            return Err(Fail::from(e));
+        }
+        match written {
+            Ok(_) => opened.ok_or_else(|| Fail::io(format!("could not write {out}")))?,
+            Err(message) if message.is_empty() => {
+                return Err(Fail::io(format!("could not write {out}")))
+            }
+            Err(message) => return Err(Fail::io(message)),
+        }
     };
     let dt = t0.elapsed();
     prog.clear();
@@ -913,20 +958,256 @@ fn open_v2(
     Ok(())
 }
 
+// ------------------------------------------------------------------ passwd
+
+/// First 32 bytes of a file: enough to tell armour from KSV1 from KSV2 without
+/// reading a 20 MiB container just to decide which code path to take.
+fn read_head(path: &str) -> Result<Vec<u8>, Fail> {
+    let mut file = fs::File::open(path).map_err(|e| Fail::io(format!("open {path}: {e}")))?;
+    let mut head = vec![0u8; 32];
+    let mut filled = 0usize;
+    while filled < head.len() {
+        match file.read(&mut head[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(Fail::io(format!("read {path}: {e}"))),
+        }
+    }
+    head.truncate(filled);
+    Ok(head)
+}
+
+/// The new password, from a flag, from a file, or from stdin.
+///
+/// `passwd` cannot prompt for the old and the new password on the same terminal
+/// without asking twice and hoping the user remembers which is which, so the
+/// caller states both. `-` still means stdin, so `openssl rand -base64 24 | ksv
+/// passwd ... --new-password -` works and the password never lands in history.
+fn new_password(rest: &[String]) -> Result<String, Fail> {
+    let inline = arg_val(rest, "--new-password", "--new-password");
+    let file = arg_val(rest, "--new-password-file", "--new-password-file");
+    if inline.is_some() && file.is_some() {
+        return Err(Fail::usage(
+            "passwd: give the new password either inline or from a file, not both",
+        ));
+    }
+    if let Some(path) = file {
+        let text = fs::read_to_string(&path).map_err(|e| Fail::io(format!("read {path}: {e}")))?;
+        let first = text.lines().next().unwrap_or("").trim_end_matches('\r');
+        if first.is_empty() {
+            return Err(Fail::usage(format!("passwd: {path} is empty")));
+        }
+        return Ok(first.to_string());
+    }
+    match inline {
+        Some(value) if value == "-" => {
+            let mut buf = String::new();
+            std::io::stdin()
+                .read_to_string(&mut buf)
+                .map_err(|e| Fail::io(format!("read stdin: {e}")))?;
+            let line = buf.lines().next().unwrap_or("").trim_end_matches('\r');
+            if line.is_empty() {
+                return Err(Fail::usage("passwd: empty password on stdin"));
+            }
+            Ok(line.to_string())
+        }
+        Some(value) if value.is_empty() => Err(Fail::usage("passwd: the new password is empty")),
+        Some(value) => Ok(value),
+        None => Err(Fail::usage(
+            "passwd: state the new password — --new-password <pass>, \
+             --new-password - to read stdin, or --new-password-file <path>",
+        )),
+    }
+}
+
+/// KSV1: decrypt to memory (a KSV1 container is bounded by design), re-seal with
+/// the new password, same geometry, and land the result atomically.
+fn passwd_v1(input: &str, out: &str, rest: &[String], old: &str, new: &str) -> Result<(), Fail> {
+    let t0 = std::time::Instant::now();
+    let raw = fs::read(input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
+    let report = inspect(&raw)?;
+    let plain = open(&raw, old.as_bytes())?;
+    let size = plain.len() as u64;
+    let options = SealOptions {
+        k: report.k,
+        parity: report.parity(),
+        kdf: Kdf::default(),
+    };
+    let container = seal(&plain, new.as_bytes(), &options)?;
+    if let Err(message) = ksv::output::write_atomic(
+        Path::new(out),
+        same_file(input, out) || flag(rest, "--force"),
+        false,
+        |file| file.write_all(&container).map_err(|e| e.to_string()),
+    ) {
+        return Err(Fail::io(message));
+    }
+    let dt = t0.elapsed();
+    report_passwd(rest, input, out, "KSV1", size, dt, None);
+    Ok(())
+}
+
+/// KSV2: the plaintext goes straight from the decryptor to the seal command
+/// through a bounded pipe, so a 2 GiB container never becomes 2 GiB of RAM.
+/// Geometry and KDF parameters are copied from the existing marker: changing a
+/// password must not silently change how the container behaves.
+fn passwd_v2(input: &str, out: &str, rest: &[String], old: &str, new: &str) -> Result<(), Fail> {
+    let t0 = std::time::Instant::now();
+    let mut src = fs::File::open(input).map_err(|e| Fail::io(format!("open {input}: {e}")))?;
+    let index = v2::container::scan(&mut src)?;
+    let m = &index.marker;
+    if m.mode != v2::marker::MODE_PASSWORD {
+        return Err(Fail::usage(
+            "passwd: this container is sealed to recipients — there is no password to change \
+             (re-seal it to the recipients instead)",
+        ));
+    }
+    if index.present < m.k as usize {
+        return Err(Fail::from(Error::NotEnoughShards {
+            present: index.present,
+            need: m.k as usize,
+        }));
+    }
+    let opts = v2::container::SealOpts {
+        k: m.k,
+        parity: m.n - m.k,
+        chunk_log2: (m.chunk_len() as u64).trailing_zeros() as u8,
+        kdf: Kdf {
+            m_cost: m.kdf_m,
+            t_cost: m.kdf_t,
+            p_cost: m.kdf_p,
+        },
+    };
+    let plaintext_len = m.plaintext_len;
+    let geometry = (opts.k, opts.parity, opts.kdf);
+
+    let old_pw = Zeroizing::new(old.as_bytes().to_vec());
+    let (mut writer, mut reader) = ksv::pipe::pipe(4);
+    let opener = std::thread::spawn(move || {
+        let result = v2::container::open(&mut src, &mut writer, &old_pw);
+        drop(writer);
+        result
+    });
+    let mut seal_failed: Option<String> = None;
+    let written = ksv::output::write_atomic(
+        Path::new(out),
+        same_file(input, out) || flag(rest, "--force"),
+        false,
+        |file| match v2::container::seal(&mut reader, plaintext_len, file, new.as_bytes(), &opts) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                seal_failed = Some(e.to_string());
+                Err(String::new())
+            }
+        },
+    );
+    // Order matters: if the password was wrong, the decryptor knows why and the
+    // sealer only saw a short read, so report the decryptor's error first.
+    let opened = opener
+        .join()
+        .map_err(|_| Fail::io("passwd: the decryption thread died"))?;
+    match opened {
+        Err(e) => return Err(Fail::from(e)),
+        Ok(_) => {
+            if let Some(message) = seal_failed {
+                return Err(Fail::io(format!("seal {out}: {message}")));
+            }
+            match written {
+                Ok(_) => (),
+                Err(message) if message.is_empty() => {
+                    return Err(Fail::io(format!("could not write {out}")))
+                }
+                Err(message) => return Err(Fail::io(message)),
+            }
+        }
+    }
+    let dt = t0.elapsed();
+    report_passwd(rest, input, out, "KSV2", plaintext_len, dt, Some(geometry));
+    Ok(())
+}
+
+fn report_passwd(
+    rest: &[String],
+    input: &str,
+    out: &str,
+    format: &str,
+    size: u64,
+    elapsed: std::time::Duration,
+    geometry: Option<(u16, u16, Kdf)>,
+) {
+    if flag(rest, "--quiet") {
+        return;
+    }
+    let ms = elapsed.as_secs_f64() * 1000.0;
+    if flag(rest, "--json") {
+        let geo = match geometry {
+            Some((k, parity, kdf)) => format!(
+                ",\"k\":{k},\"parity\":{parity},\"argon2_m\":{},\"argon2_t\":{},\"argon2_p\":{}",
+                kdf.m_cost, kdf.t_cost, kdf.p_cost
+            ),
+            None => String::new(),
+        };
+        println!(
+            "{{\"ok\":true,\"format\":\"{format}\",\"input\":\"{input}\",\"out\":\"{out}\",\
+             \"plaintext_size\":{size}{geo},\"ms\":{ms:.1}}}"
+        );
+        return;
+    }
+    println!("re-keyed  {input}  ->  {out}   ({format})");
+    println!(
+        "  password     changed; the plaintext was decrypted and sealed again, so the old \
+         password opens nothing"
+    );
+    if let Some((k, parity, kdf)) = geometry {
+        println!(
+            "  geometry     kept: {k} data + {parity} parity shards, Argon2id m={} KiB t={} p={}",
+            kdf.m_cost, kdf.t_cost, kdf.p_cost
+        );
+    }
+    println!("  plaintext    {size} bytes");
+    println!("  time         {ms:.1} ms");
+}
+
 /// `inspect` for KSV2: geometry, key mode and cost, without any secret.
 fn inspect_v2<R: Read + Seek>(src: &mut R, rest: &[String]) -> Result<(), Fail> {
     let index = v2::container::scan(src)?;
     let m = &index.marker;
+    // `present` counts markers, which a shred leaves in place: a container can
+    // honestly report 10/10 present with every payload zeroed. `--deep` reads
+    // the payloads and reports what is actually readable, at the cost of one
+    // pass over the file and no key derivation.
+    let readable = if flag(rest, "--deep") {
+        Some(
+            v2::container::index_shard_health(src, &index)?
+                .into_iter()
+                .filter(|ok| *ok)
+                .count(),
+        )
+    } else {
+        None
+    };
+    let readable_json = match readable {
+        Some(n) => n.to_string(),
+        None => "null".to_string(),
+    };
+    // With `--deep` the honest count wins: markers can outlive their payload.
+    let openable = match readable {
+        Some(n) => n >= m.k as usize,
+        None => index.present >= m.k as usize,
+    };
     if flag(rest, "--json") {
         println!(
             concat!(
-                "{{\"ok\":true,\"format\":\"KSV2\",\"k\":{},\"n\":{},\"present\":{},\"plaintext_size\":{},",
+                "{{\"ok\":true,\"format\":\"KSV2\",\"k\":{},\"n\":{},\"present\":{},\"readable\":{},",
+                "\"plaintext_size\":{},",
                 "\"chunk\":{},\"key_mode\":\"{}\",\"argon2_m\":{},\"argon2_t\":{},\"argon2_p\":{},",
                 "\"container_id\":\"{}\",\"openable\":{}}}"
             ),
             m.k,
             m.n,
             index.present,
+            readable_json,
             m.plaintext_len,
             m.chunk_len(),
             if m.mode == v2::marker::MODE_PASSWORD { "password" } else { "recipients" },
@@ -934,9 +1215,9 @@ fn inspect_v2<R: Read + Seek>(src: &mut R, rest: &[String]) -> Result<(), Fail> 
             m.kdf_t,
             m.kdf_p,
             hex(&m.container_id),
-            index.present >= m.k as usize
+            openable
         );
-        return lost_status(index.present >= m.k as usize);
+        return lost_status(openable);
     }
     println!("container   (KSV2)");
     println!(
@@ -945,7 +1226,16 @@ fn inspect_v2<R: Read + Seek>(src: &mut R, rest: &[String]) -> Result<(), Fail> 
         m.n as usize - m.k as usize,
         m.n
     );
-    println!("  present      {}/{} shards", index.present, m.n);
+    println!(
+        "  markers      {}/{} shards with an intact marker",
+        index.present, m.n
+    );
+    match readable {
+        Some(n) => println!("  readable     {n}/{} shards (payload digest checked)", m.n),
+        None => println!(
+            "  payload      not checked — pass --deep to read every shard and count what is readable"
+        ),
+    }
     println!("  plaintext    {} bytes", m.plaintext_len);
     println!("  chunk        {} bytes", m.chunk_len());
     println!(
@@ -965,10 +1255,10 @@ fn inspect_v2<R: Read + Seek>(src: &mut R, rest: &[String]) -> Result<(), Fail> 
     println!("  container id {}", hex(&m.container_id));
     println!(
         "  status       {}",
-        if index.present >= m.k as usize {
+        if openable {
             "openable"
         } else {
-            "lost"
+            "lost — not enough readable shards"
         }
     );
     Ok(())
@@ -1154,17 +1444,17 @@ _ksv() {
     local cur prev
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local commands="seal open verify inspect repair shred armor dearmor keygen pubkey self-update completion export-icon help"
+    local commands="seal open verify inspect repair shred passwd armor dearmor keygen pubkey self-update completion export-icon help"
     case "$prev" in
-        -o|--out|--password-file|--to|--count|--seed|--k|--parity)
+        -o|--out|--password-file|--new-password-file|--to|--count|--seed|--k|--parity)
             _filedir 2>/dev/null || COMPREPLY=( $(compgen -f -- "$cur") ); return ;;
-        -p|--password) return ;;
+        -p|--password|--new-password) return ;;
         completion) COMPREPLY=( $(compgen -W "bash zsh fish powershell" -- "$cur") ); return ;;
-        seal|open|verify|inspect|repair|shred|armor|dearmor|keygen|pubkey)
+        seal|open|verify|inspect|repair|shred|passwd|armor|dearmor|keygen|pubkey)
             COMPREPLY=( $(compgen -f -- "$cur") ); return ;;
     esac
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "--out --password --password-file --k --parity --fast-kdf --force --armor --json --stdout --quiet --progress --dry-run --ksv2 --chunk --to --key --check --yes --count --seed --version --help" -- "$cur") ); return
+        COMPREPLY=( $(compgen -W "--out --password --password-file --new-password --new-password-file --k --parity --fast-kdf --force --armor --json --stdout --quiet --progress --dry-run --ksv2 --chunk --to --key --check --yes --count --seed --deep --version --help" -- "$cur") ); return
     fi
     COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
 }
@@ -1182,6 +1472,7 @@ _ksv() {
         'inspect:report geometry and damage, no password needed'
         'repair:rebuild all shards from the survivors'
         'shred:destroy shards on purpose, for testing recovery'
+        'passwd:change the password without re-sealing by hand'
         'self-update:the only command that uses the network'
         'completion:print a completion script'
         'export-icon:write the window icon as a PNG'
@@ -1190,17 +1481,17 @@ _ksv() {
         _describe 'command' commands
         return
     fi
-    _arguments         '(-o --out)'{-o,--out}'[output file]:file:_files'         '(-p --password)'{-p,--password}'[password, or - for stdin]:password:'         '--password-file[read the password from a file]:file:_files'         '--k[data shards]:n:' '--parity[parity shards]:m:'         '--fast-kdf[cheap Argon2id, tests only]'         '--force[overwrite an existing output file]'         '--armor[write paste-safe text instead of binary]'         '--json[machine-readable output]'         '--stdout[write the plaintext to stdout]'         '--quiet[no summary]'         '*:file:_files'
+    _arguments         '(-o --out)'{-o,--out}'[output file]:file:_files'         '(-p --password)'{-p,--password}'[password, or - for stdin]:password:'         '--password-file[read the password from a file]:file:_files'         '--new-password[the new password for passwd]:password:'         '--new-password-file[read the new password from a file]:file:_files'         '--k[data shards]:n:' '--parity[parity shards]:m:'         '--fast-kdf[cheap Argon2id, tests only]'         '--force[overwrite an existing output file]'         '--armor[write paste-safe text instead of binary]'         '--json[machine-readable output]'         '--stdout[write the plaintext to stdout]'         '--quiet[no summary]'         '--deep[inspect: read every payload instead of trusting markers]'         '*:file:_files'
 }
 _ksv "$@"
 "#;
 
     const FISH: &str = r#"# ksv completions for fish — put this in ~/.config/fish/completions/ksv.fish
 complete -c ksv -f
-for cmd in seal open verify inspect repair shred self-update completion export-icon
+for cmd in seal open verify inspect repair shred passwd self-update completion export-icon
     complete -c ksv -n "__fish_use_subcommand" -a $cmd
 end
-complete -c ksv -n "__fish_seen_subcommand_from seal open verify inspect repair shred" -a "(__fish_complete_path)"
+complete -c ksv -n "__fish_seen_subcommand_from seal open verify inspect repair shred passwd" -a "(__fish_complete_path)"
 complete -c ksv -s o -l out -d 'output file' -r -F
 complete -c ksv -s p -l password -d 'password, or - for stdin' -r
 complete -c ksv -l password-file -d 'read the password from a file' -r -F
@@ -1211,17 +1502,20 @@ complete -c ksv -l force -d 'overwrite an existing output file'
 complete -c ksv -l armor -d 'write paste-safe text'
 complete -c ksv -l json -d 'machine-readable output'
 complete -c ksv -l stdout -d 'write the plaintext to stdout'
+complete -c ksv -l new-password -d 'the new password for passwd' -r
+complete -c ksv -l new-password-file -d 'read the new password from a file' -r -F
 complete -c ksv -l quiet -d 'no summary'
+complete -c ksv -l deep -d 'inspect: read every payload instead of trusting markers'
 complete -c ksv -n "__fish_seen_subcommand_from completion" -a "bash zsh fish powershell"
 "#;
 
     const POWERSHELL: &str = r#"# ksv completions for PowerShell — dot-source this file from your $PROFILE
 Register-ArgumentCompleter -Native -CommandName ksv -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
-    $commands = 'seal','open','verify','inspect','repair','shred','self-update','completion','export-icon','help'
-    $options  = '--out','--password','--password-file','--k','--parity','--fast-kdf','--force',
-                '--armor','--json','--stdout','--quiet','--check','--yes','--to','--count','--seed',
-                '--version','--help'
+    $commands = 'seal','open','verify','inspect','repair','shred','passwd','self-update','completion','export-icon','help'
+    $options  = '--out','--password','--password-file','--new-password','--new-password-file',
+                '--k','--parity','--fast-kdf','--force','--armor','--json','--stdout','--quiet',
+                '--deep','--check','--yes','--to','--count','--seed','--version','--help'
     $words = $commandAst.CommandElements | ForEach-Object { $_.ToString() }
     $pool = if ($words.Count -le 2) { $commands } else { $options }
     $pool | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
@@ -1359,7 +1653,9 @@ fn run() -> Result<(), Fail> {
                 recipients.push(load_public_key(spec)?);
             }
             let pw = if recipients.is_empty() {
-                Zeroizing::new(password("seal", rest)?)
+                let pw = Zeroizing::new(password("seal", rest)?);
+                warn_weak_password(&pw, rest);
+                pw
             } else {
                 Zeroizing::new(String::new())
             };
@@ -1436,7 +1732,7 @@ fn run() -> Result<(), Fail> {
                 return Ok(());
             }
             if !flag(rest, "--quiet") {
-                println!("sealed  {}  ->  {}", input, out);
+                println!("sealed  {input}  ->  {out}");
                 println!("  plaintext      {} bytes", plain.len());
                 println!(
                     "  container      {} bytes  ({:.2}x overhead)",
@@ -1594,7 +1890,7 @@ fn run() -> Result<(), Fail> {
                 return Ok(());
             }
             if !flag(rest, "--quiet") {
-                println!("opened  {}  ->  {}", input, out);
+                println!("opened  {input}  ->  {out}");
                 println!("  plaintext      {} bytes", plain.len());
                 println!("  time           {:.1} ms", dt.as_secs_f64() * 1000.0);
             }
@@ -1673,11 +1969,8 @@ fn run() -> Result<(), Fail> {
                 return Ok(());
             }
             if !flag(rest, "--quiet") {
-                println!("verified  {}  ok", input);
-                println!(
-                    "  plaintext      {} bytes  (decrypted in memory, nothing written)",
-                    size
-                );
+                println!("verified  {input}  ok");
+                println!("  plaintext      {size} bytes  (decrypted in memory, nothing written)");
                 println!(
                     "  shards         {}/{} present",
                     report.present.len(),
@@ -1767,8 +2060,51 @@ fn run() -> Result<(), Fail> {
             Ok(())
         }
 
+        // Changing a password without changing anything else the user knows:
+        // same geometry, same format, same output path.
+        "passwd" => {
+            check_opts(
+                "passwd",
+                rest,
+                &[
+                    "-o",
+                    "--out",
+                    "-p",
+                    "--password",
+                    "--password-file",
+                    "--new-password",
+                    "--new-password-file",
+                    "--force",
+                    "--quiet",
+                    "--json",
+                ],
+            )?;
+            let input = one_operand("passwd", rest, &[])?;
+            let out = arg_val(rest, "-o", "--out").unwrap_or_else(|| input.clone());
+            let old = password("passwd", rest)?;
+            let new = new_password(rest)?;
+            if old == new {
+                return Err(Fail::usage(
+                    "passwd: the new password is the same as the old one — nothing would change",
+                ));
+            }
+            warn_weak_password(&new, rest);
+            let probe = read_head(&input)?;
+            if armor::is_armored(&probe) {
+                return Err(Fail::usage(
+                    "passwd: this is an armoured container — `ksv dearmor` it, change the \
+                     password, and armour it again",
+                ));
+            }
+            if probe.starts_with(&v2::marker::FP) {
+                passwd_v2(&input, &out, rest, &old, &new)
+            } else {
+                passwd_v1(&input, &out, rest, &old, &new)
+            }
+        }
+
         "inspect" => {
-            check_opts("inspect", rest, &["--json", "--quiet"])?;
+            check_opts("inspect", rest, &["--json", "--quiet", "--deep"])?;
             let input = one_operand("inspect", rest, &[])?;
             let raw = fs::read(&input).map_err(|e| Fail::io(format!("read {input}: {e}")))?;
             let buf = maybe_dearmor(&raw, &input)?;
@@ -1795,7 +2131,11 @@ fn run() -> Result<(), Fail> {
             );
             println!("  shard size   {} bytes", r.shard_len);
             println!("  plaintext    {} bytes", r.plaintext_len);
-            println!("  present      {}/{}", r.present.len(), r.n);
+            println!(
+                "  markers      {}/{} intact (the payloads are checked by `ksv verify`)",
+                r.present.len(),
+                r.n
+            );
             println!("  missing      {:?}", r.missing);
             if r.foreign_shards > 0 {
                 println!(
@@ -1857,7 +2197,7 @@ fn run() -> Result<(), Fail> {
             }
             write_out_with_progress(&out, &fixed, flag(rest, "--force"), &mut prog)?;
             prog.clear();
-            println!("repaired  {}  ->  {}", input, out);
+            println!("repaired  {input}  ->  {out}");
             println!(
                 "  before       {}/{} shards present",
                 before.present.len(),

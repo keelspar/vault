@@ -25,7 +25,8 @@ copy of anything irreplaceable, in another format.
 
 ## SemVer policy
 
-- **Patch** (`0.1.1`) — bug fixes, no API change.
+- **Patch** (`0.1.1`) — bug fixes, no API change. `0.1.1` is the first one: the
+  low-order X25519 fix, `ksv passwd`, an honest `inspect`, no empty file on a failed `open`.
 - **Minor** (`0.2.0`) — new features; pre-1.0, breaking CLI changes are allowed here. The
   format does not break: a container's compatibility is guaranteed by its own version byte.
 - **Major** (`1.0.0`) — the point at which breaking changes require a major bump and the

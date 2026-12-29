@@ -534,7 +534,7 @@ fn cli_writes_plaintext_with_owner_only_permissions() {
         String::from_utf8_lossy(&st.stderr)
     );
     let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600, "plaintext mode was {:o}", mode);
+    assert_eq!(mode, 0o600, "plaintext mode was {mode:o}");
 }
 
 #[test]
@@ -1770,4 +1770,467 @@ fn cli_ksv2_password_default_kdf() {
         String::from_utf8_lossy(&st.stderr)
     );
     assert_eq!(std::fs::read(&out).unwrap(), data);
+}
+
+// ------------------------------------------------------------------- passwd
+
+fn run(args: &[&str]) -> std::process::Output {
+    Command::new(ksv()).args(args).output().unwrap()
+}
+
+fn run_ksv2_json_inspect(path: &std::path::Path, deep: bool) -> String {
+    let mut args = vec!["inspect", path.to_str().unwrap(), "--json"];
+    if deep {
+        args.push("--deep");
+    }
+    let out = run(&args);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
+fn json_field(json: &str, key: &str) -> String {
+    let needle = format!("\"{key}\":");
+    let start = json.find(&needle).expect("field missing") + needle.len();
+    let rest = &json[start..];
+    let end = rest.find([',', '}']).expect("field never ends");
+    rest[..end].trim_matches('"').to_string()
+}
+
+/// The one thing `passwd` promises: the new password opens the file and the old
+/// one does not. Both halves are checked, because only the second one makes the
+/// change worth anything.
+#[test]
+fn cli_passwd_replaces_the_password() {
+    let dir = scratch("passwd-v1");
+    let c = make_container(&dir, 4, 2);
+
+    let st = run(&[
+        "passwd",
+        c.to_str().unwrap(),
+        "-p",
+        "pass",
+        "--new-password",
+        "harbour lantern velvet sparrow",
+        "--quiet",
+    ]);
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+
+    let good = run(&[
+        "open",
+        c.to_str().unwrap(),
+        "--stdout",
+        "-p",
+        "harbour lantern velvet sparrow",
+    ]);
+    assert!(good.status.success(), "new password was refused");
+
+    let stale = run(&["open", c.to_str().unwrap(), "--stdout", "-p", "pass"]);
+    assert_eq!(stale.status.code(), Some(3), "the old password still works");
+}
+
+#[test]
+fn cli_passwd_reads_the_new_password_from_stdin() {
+    let dir = scratch("passwd-stdin");
+    let c = make_container(&dir, 4, 2);
+
+    let mut child = Command::new(ksv())
+        .args(["passwd", c.to_str().unwrap()])
+        .args(["-p", "pass", "--new-password", "-", "--quiet"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"quiet harbour lantern\n")
+        .unwrap();
+    let st = child.wait_with_output().unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+
+    let good = run(&[
+        "open",
+        c.to_str().unwrap(),
+        "--stdout",
+        "-p",
+        "quiet harbour lantern",
+    ]);
+    assert!(good.status.success(), "the stdin password was refused");
+}
+
+/// A KSV2 container keeps its shape: same shard count, same chunk size, same KDF
+/// cost. Silently weakening the KDF while "only" changing a password would be a
+/// quiet downgrade.
+#[test]
+fn cli_passwd_on_ksv2_keeps_geometry() {
+    let dir = scratch("passwd-ksv2");
+    let plain = dir.join("secret.db");
+    std::fs::write(&plain, payload(70_000)).unwrap();
+    let c = dir.join("v.ksv2");
+    let st = run(&[
+        "seal",
+        plain.to_str().unwrap(),
+        "-o",
+        c.to_str().unwrap(),
+        "-p",
+        "pass",
+        "--fast-kdf",
+        "--ksv2",
+        "--k",
+        "4",
+        "--parity",
+        "2",
+        "--chunk",
+        "65536",
+    ]);
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    let before = run_ksv2_json_inspect(&c, false);
+
+    let st = run(&[
+        "passwd",
+        c.to_str().unwrap(),
+        "-p",
+        "pass",
+        "--new-password",
+        "harbour lantern velvet sparrow",
+        "--quiet",
+    ]);
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+
+    let after = run_ksv2_json_inspect(&c, true);
+    for key in ["k", "n", "chunk", "argon2_m", "argon2_t", "argon2_p"] {
+        assert_eq!(
+            json_field(&before, key),
+            json_field(&after, key),
+            "{key} changed behind the user's back"
+        );
+    }
+    assert_eq!(
+        json_field(&after, "readable"),
+        json_field(&after, "n"),
+        "the re-keyed container is not fully readable"
+    );
+
+    let out = dir.join("out.bin");
+    let good = run(&[
+        "open",
+        c.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+        "-p",
+        "harbour lantern velvet sparrow",
+        "--quiet",
+    ]);
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), payload(70_000));
+}
+
+/// Re-keying a damaged container repairs it as a side effect: the decryptor
+/// rebuilds the missing shards through parity and the sealer writes a fresh
+/// container. Worth stating as a test, since it is the cheapest way to heal a
+/// file that is still readable.
+#[test]
+fn cli_passwd_heals_a_damaged_ksv2_container() {
+    let dir = scratch("passwd-heal");
+    let plain = dir.join("secret.db");
+    // 200 KiB over 4 KiB chunks: every shard holds real ciphertext in every
+    // stripe, so zeroing a shard really does destroy it (a padding shard would
+    // already be zeros and shredding it would change nothing).
+    std::fs::write(&plain, payload(200_000)).unwrap();
+    let c = dir.join("v.ksv2");
+    assert!(run(&[
+        "seal",
+        plain.to_str().unwrap(),
+        "-o",
+        c.to_str().unwrap(),
+        "-p",
+        "pass",
+        "--fast-kdf",
+        "--ksv2",
+        "--k",
+        "4",
+        "--parity",
+        "2",
+        "--chunk",
+        "4096",
+    ])
+    .status
+    .success());
+    let broken = dir.join("broken.ksv2");
+    assert!(run(&[
+        "shred",
+        c.to_str().unwrap(),
+        "-o",
+        broken.to_str().unwrap(),
+        "--count",
+        "2",
+        "--seed",
+        "5",
+    ])
+    .status
+    .success());
+
+    let damaged = run_ksv2_json_inspect(&broken, true);
+    assert_eq!(json_field(&damaged, "readable"), "4", "shred did nothing");
+
+    let st = run(&[
+        "passwd",
+        broken.to_str().unwrap(),
+        "-p",
+        "pass",
+        "--new-password",
+        "harbour lantern velvet sparrow",
+        "--quiet",
+    ]);
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    let healed = run_ksv2_json_inspect(&broken, true);
+    assert_eq!(
+        json_field(&healed, "readable"),
+        "6",
+        "the re-keyed container was not rebuilt from parity"
+    );
+}
+
+/// `passwd` is about passwords. A container sealed to recipients has none, and
+/// saying so beats quietly re-sealing it to nobody.
+#[test]
+fn cli_passwd_refuses_what_it_cannot_re_key() {
+    let dir = scratch("passwd-refuse");
+    let key = dir.join("alice.key");
+    assert!(run(&["keygen", "-o", key.to_str().unwrap()])
+        .status
+        .success());
+    let pubkey = run(&["pubkey", key.to_str().unwrap(), "--quiet"]);
+    let pubfile = dir.join("alice.pub");
+    std::fs::write(&pubfile, &pubkey.stdout).unwrap();
+
+    let plain = dir.join("secret.db");
+    std::fs::write(&plain, b"recipient mode").unwrap();
+    let c = dir.join("r.ksv2");
+    assert!(run(&[
+        "seal",
+        plain.to_str().unwrap(),
+        "-o",
+        c.to_str().unwrap(),
+        "--ksv2",
+        "--to",
+        pubfile.to_str().unwrap(),
+        "--fast-kdf",
+    ])
+    .status
+    .success());
+
+    let st = run(&[
+        "passwd",
+        c.to_str().unwrap(),
+        "-p",
+        "pass",
+        "--new-password",
+        "harbour lantern velvet sparrow",
+    ]);
+    assert_eq!(st.status.code(), Some(2), "should be a usage error");
+    let message = String::from_utf8_lossy(&st.stderr);
+    assert!(
+        message.contains("recipients"),
+        "the reason should name the actual problem: {message}"
+    );
+
+    // Armour is a transport concern; re-key it after dearmour, not during.
+    let asc = dir.join("c.asc");
+    assert!(
+        run(&["armor", c.to_str().unwrap(), "-o", asc.to_str().unwrap()])
+            .status
+            .success()
+    );
+    let st = run(&[
+        "passwd",
+        asc.to_str().unwrap(),
+        "-p",
+        "pass",
+        "--new-password",
+        "harbour lantern velvet sparrow",
+    ]);
+    assert_eq!(
+        st.status.code(),
+        Some(2),
+        "armour should be refused politely"
+    );
+}
+
+/// Too few shards is exit 4 everywhere else; `passwd` must not invent a code of
+/// its own, and it must not leave a broken file behind either.
+#[test]
+fn cli_passwd_reports_lost_data_as_exit_4() {
+    let dir = scratch("passwd-lost");
+    let c = make_container(&dir, 4, 1);
+    let lost = dir.join("lost.ksv");
+    assert!(run(&[
+        "shred",
+        c.to_str().unwrap(),
+        "-o",
+        lost.to_str().unwrap(),
+        "--count",
+        "2",
+    ])
+    .status
+    .success());
+
+    let target = dir.join("never.bin");
+    let st = run(&[
+        "passwd",
+        lost.to_str().unwrap(),
+        "-o",
+        target.to_str().unwrap(),
+        "-p",
+        "pass",
+        "--new-password",
+        "harbour lantern velvet sparrow",
+    ]);
+    assert_eq!(
+        st.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    assert!(!target.exists(), "a failed passwd wrote a file anyway");
+}
+
+// ------------------------------------------------- findings from the review
+
+/// A wrong password used to leave an empty file where the plaintext should have
+/// been, which looks like a successful decryption of nothing. Nothing is written
+/// unless the authentication tag checked out.
+#[test]
+fn cli_open_leaves_no_file_behind_on_a_wrong_password() {
+    let dir = scratch("no-empty");
+    let plain = dir.join("secret.db");
+    std::fs::write(&plain, payload(40_000)).unwrap();
+    let c = dir.join("v.ksv2");
+    assert!(run(&[
+        "seal",
+        plain.to_str().unwrap(),
+        "-o",
+        c.to_str().unwrap(),
+        "-p",
+        "pass",
+        "--fast-kdf",
+        "--ksv2",
+    ])
+    .status
+    .success());
+
+    let fresh = dir.join("fresh.bin");
+    let st = run(&[
+        "open",
+        c.to_str().unwrap(),
+        "-o",
+        fresh.to_str().unwrap(),
+        "-p",
+        "not the password",
+    ]);
+    assert_eq!(st.status.code(), Some(3));
+    assert!(!fresh.exists(), "a failed open left an empty file");
+
+    // And with --force over an existing file, the existing bytes survive: the
+    // write goes to a temporary file that is only renamed on success.
+    let victim = dir.join("victim.txt");
+    std::fs::write(&victim, b"keep me").unwrap();
+    let st = run(&[
+        "open",
+        c.to_str().unwrap(),
+        "-o",
+        victim.to_str().unwrap(),
+        "-p",
+        "not the password",
+        "--force",
+    ]);
+    assert_eq!(st.status.code(), Some(3));
+    assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
+}
+
+/// `inspect` used to call a shredded shard "present" because its marker was
+/// still there. The default stays cheap and says what it measured; `--deep`
+/// reads the payloads and tells the truth.
+#[test]
+fn cli_inspect_deep_measures_the_payloads() {
+    let dir = scratch("deep");
+    let plain = dir.join("secret.db");
+    std::fs::write(&plain, payload(200_000)).unwrap();
+    let c = dir.join("v.ksv2");
+    assert!(run(&[
+        "seal",
+        plain.to_str().unwrap(),
+        "-o",
+        c.to_str().unwrap(),
+        "-p",
+        "pass",
+        "--fast-kdf",
+        "--ksv2",
+        "--k",
+        "4",
+        "--parity",
+        "2",
+        "--chunk",
+        "4096",
+    ])
+    .status
+    .success());
+    let broken = dir.join("broken.ksv2");
+    assert!(run(&[
+        "shred",
+        c.to_str().unwrap(),
+        "-o",
+        broken.to_str().unwrap(),
+        "--count",
+        "2",
+        "--seed",
+        "5",
+    ])
+    .status
+    .success());
+
+    let cheap = run_ksv2_json_inspect(&broken, false);
+    assert_eq!(
+        json_field(&cheap, "present"),
+        "6",
+        "markers are still there"
+    );
+    assert_eq!(
+        json_field(&cheap, "readable"),
+        "null",
+        "cheap inspect guessed"
+    );
+
+    let deep = run_ksv2_json_inspect(&broken, true);
+    assert_eq!(json_field(&deep, "readable"), "4", "two shards are gone");
 }
