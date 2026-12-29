@@ -41,6 +41,22 @@ jobs:
       - name: Self-test the CLI
         run: cargo run --release --locked --bin ksv -- --selftest
 
+      # One macOS runner per run: the window is checked here rather than in a
+      # second macOS job. Same steps as `gui`, on the only macOS machine this run
+      # is allowed to have.
+      - name: Window build dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install xkbcommon 2>/dev/null || true
+      - name: Build the window (macOS)
+        if: runner.os == 'macOS'
+        run: cargo build --release --features gui --locked
+      - name: Test with the window compiled in (macOS)
+        if: runner.os == 'macOS'
+        run: cargo test --release --features gui --locked
+      - name: Self-test the window binary (macOS)
+        if: runner.os == 'macOS'
+        run: cargo run --release --features gui --locked --bin ksv-gui -- --selftest
+
       - name: Smoke test the CLI
         shell: bash
         run: |
@@ -82,13 +98,17 @@ jobs:
       - name: clippy (window)
         run: cargo clippy --all-targets --release --features gui -- -D warnings
 
+  # macOS is deliberately absent: this account gets one hosted macOS runner at a
+  # time, so a second macOS job in the same run queues, waits and is cancelled
+  # after fifteen minutes — which made green pull requests look red. The macOS
+  # window is built in the `test` job instead, under `if: runner.os == 'macOS'`.
   gui:
-    name: gui (ubuntu, windows, macos)
+    name: gui (ubuntu, windows)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Rust toolchain

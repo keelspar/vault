@@ -65,6 +65,16 @@ pub fn decode(present: &[Option<Vec<u8>>], k: usize) -> Option<Vec<Vec<u8>>> {
     let sub_inv = mat_inv(&sub)?;
 
     let len = present[idx[0]].as_ref()?.len();
+    // Every survivor this function will index must be the same length as the
+    // first one. The container parser already rejects short shards, but `decode`
+    // is public API: a caller handing over ragged chunks used to get an index
+    // out of bounds instead of `None`.
+    if use_idx
+        .iter()
+        .any(|&i| present[i].as_ref().is_some_and(|c| c.len() != len))
+    {
+        return None;
+    }
     let mut data = vec![vec![0u8; len]; k];
     // One byte position at a time: the loop variable indexes several slices at
     // once (every survivor and every output row), so enumerate() over a single
@@ -89,6 +99,16 @@ pub fn decode(present: &[Option<Vec<u8>>], k: usize) -> Option<Vec<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ragged_shards_are_refused_not_panicked_on() {
+        // Same seed-derived content, one chunk truncated: a public API must
+        // answer `None`, not index past the end of the short one.
+        let data = chunks(4, 16);
+        let mut shards: Vec<Option<Vec<u8>>> = encode(&data, 2).into_iter().map(Some).collect();
+        shards[2].as_mut().unwrap().pop();
+        assert_eq!(decode(&shards, 4), None);
+    }
 
     fn chunks(k: usize, len: usize) -> Vec<Vec<u8>> {
         (0..k)
