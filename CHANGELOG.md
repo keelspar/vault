@@ -24,6 +24,10 @@ container, the KDF limits or the MSRV.
 - **`ksv armor` / `ksv dearmor`** — the paste-safe form as its own command, so a container
   sealed before you chose a transport can still be mailed. Round trip is byte-identical;
   `dearmor` on a plain container is a usage error instead of a silent copy.
+- Dependencies: `chacha20poly1305` 0.11, `argon2` 0.6, `rand` 0.9, `aead` 0.6. The container
+  is unchanged — the KAT vector still opens and a beta.4 container still opens here — but
+  `rand_core` 0.9 makes OS randomness fallible, so `vault::os_random` now stops with a message
+  when the kernel cannot provide entropy instead of sealing against guessable salts.
 - `seal` and `open` now call the new `seal_with`/`open_with` library entry points, which take
   a phase callback; `seal`/`open` remain the same functions they were, as thin wrappers.
 
