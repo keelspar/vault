@@ -1,6 +1,6 @@
 [package]
 name = "ksv"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -54,6 +54,12 @@ eframe = { version = "0.33", optional = true }
 # here turns a supported compiler into "rustc 1.88.0 is not supported by the
 # following packages". Bump this line together with `rust-version`.
 ml-kem = "=0.3.7"
+# Same reason, one level down: `ml-kem` needs `sha3` 0.12, and `sha3` accepts any
+# `keccak` in 0.2. Version 0.2.4 moved to edition 2024 and rustc 1.89, so a fresh
+# resolution picks it and the install fails on 1.88. Pinning here is what forces
+# the whole graph onto 0.2.2, which is what the lockfile has been building for
+# months. A direct dependency we never call is the price of a true `rust-version`.
+keccak = "=0.2.2"
 x25519-dalek = { version = "3", features = ["static_secrets"] }
 
 

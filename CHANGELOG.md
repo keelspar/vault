@@ -7,6 +7,37 @@ incrementing the minor version.
 
 ## [Unreleased]
 
+## [0.1.5] — 2026-12-26
+
+`0.1.4` fixed `ml-kem` and missed the next crate down.
+
+The compiler complaint had two lines, and the release notes quoted both:
+
+```
+keccak@0.2.4 requires rustc 1.89
+ml-kem@0.3.8 requires rustc 1.89
+```
+
+Only the second one was addressed. `ml-kem` 0.3.7 needs `sha3` 0.12, `sha3`
+accepts any `keccak` in 0.2, and `keccak` 0.2.4 is the version that moved to
+edition 2024 and rustc 1.89 — so a fresh resolution still failed on 1.88, one
+line shorter than before.
+
+- **`keccak` is pinned exactly** (`=0.2.2`), which is the version the lockfile has
+  been building all along. It is a direct dependency this crate never calls: the
+  price of making `rust-version` true for the install path.
+- **The CI check now reproduces the real path.** The previous one ran
+  `cargo install --path .` inside the checkout, where `.cargo/config.toml` sets
+  `incompatible-rust-versions = "fallback"` and quietly rescued the resolution —
+  a green job that proved nothing about `cargo install ksv`. It now copies the
+  tree without `Cargo.lock` **and** without `.cargo/`, installs from that copy and
+  runs the result.
+
+Verified on 1.88.0 with no lockfile and no cargo config: resolution picks
+`ml-kem 0.3.7` and `keccak 0.2.2`, the build completes, and the installed binary
+passes `--selftest`. `cargo install ksv --version 0.1.4 --locked` needed no fix
+and still works.
+
 ## [0.1.4] — 2026-12-26
 
 `cargo install ksv` failed on the compiler this crate promises to support.

@@ -201,7 +201,14 @@ jobs:
       # exactly what a user gets.
       - name: A plain install resolves on the declared minimum
         run: |
-          mv Cargo.lock Cargo.lock.kept
-          cargo install --path . --root "$RUNNER_TEMP/ksv-min"
-          "$RUNNER_TEMP/ksv-min/bin/ksv" --selftest
-          mv Cargo.lock.kept Cargo.lock
+          # `cargo install` from crates.io resolves from scratch and does not read
+          # this repository's `.cargo/config.toml` — which, in a checkout, can
+          # paper over a dependency that raised its own rust-version. So build a
+          # copy with neither the lockfile nor the config, exactly what a user
+          # gets from the registry.
+          tmp="$(mktemp -d)"
+          mkdir -p "$tmp/src"
+          tar -c --exclude=target --exclude=.cargo --exclude=Cargo.lock . \
+            | tar -x -C "$tmp/src"
+          ( cd "$tmp/src" && cargo install --path . --root "$tmp/bin" )
+          "$tmp/bin/bin/ksv" --selftest

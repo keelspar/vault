@@ -1,0 +1,60 @@
+name: Yank
+
+# Yanking a crates.io version is a public, one-way statement ("do not install
+# this"), so it runs by hand: Actions → Yank → Run workflow, with the crate and
+# the versions in the inputs. The same secret the release workflow publishes
+# with is used here; nothing else has a crates.io token.
+#
+#   crate:    keelspar
+#   versions: 0.1.0,0.1.1,0.1.2
+#   unyank:   false        # "true" reverses it
+#
+# The HTTP API is used rather than `cargo yank`, because `cargo yank` only works
+# on the package in the current directory and the whole point here is to reach a
+# crate this repository no longer publishes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      crate:
+        description: "crate name, e.g. keelspar"
+        required: true
+      versions:
+        description: "comma-separated versions, e.g. 0.1.0,0.1.1,0.1.2"
+        required: true
+      unyank:
+        description: '"true" to reverse a yank'
+        required: false
+        default: "false"
+
+permissions:
+  contents: read
+
+jobs:
+  yank:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Yank or unyank
+        env:
+          TOKEN: ${{ secrets.CRATES_TOKEN }}
+          CRATE: ${{ inputs.crate }}
+          VERSIONS: ${{ inputs.versions }}
+          UNYANK: ${{ inputs.unyank }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TOKEN:-}" ]; then
+            echo "No CRATES_TOKEN secret — nothing to authenticate with."
+            exit 1
+          fi
+          verb=DELETE
+          if [ "${UNYANK}" = "true" ]; then verb=PUT; fi
+          for v in $(echo "$VERSIONS" | tr ',' ' '); do
+            echo "== $CRATE $v ($verb)"
+            code=$(curl -sS -o /tmp/out.json -w '%{http_code}' -X "$verb" \
+              -H "Authorization: $TOKEN" \
+              -H "User-Agent: keelspar-release-pipeline (noreply@keelspar.dev)" \
+              "https://crates.io/api/v1/crates/${CRATE}/${v}/yank")
+            echo "HTTP $code"
+            cat /tmp/out.json; echo
+            test "$code" = "200"
+          done
