@@ -1,43 +1,39 @@
-# Keelspar Vault 0.1.5
+# Keelspar Vault 0.1.6
 
-`0.1.4` fixed half of one compiler error and quoted both halves while doing it.
+Two security advisories in the window's D-Bus dependency tree, published on
+29 December and caught by CI the next morning.
 
-The message a user on rustc 1.88 saw was
+## The advisories
 
-```
-keccak@0.2.4 requires rustc 1.89
-ml-kem@0.3.8 requires rustc 1.89
-```
+- **RUSTSEC-2026-0740** — `zbus` 5.19.1, medium (5.5). One message can cut a
+  program off from D-Bus or use up its memory.
+- **RUSTSEC-2026-0741** — `zvariant` 5.15.1, medium (5.5). Untrusted data can use
+  up memory or cause a panic.
 
-Only `ml-kem` was pinned, so a fresh `cargo install ksv` still stopped on
-`keccak` — one line shorter than before.
+`cargo update` moves `zbus`, `zbus_macros`, `zvariant` and `zvariant_utils` to the
+patched patch releases (5.19.2 and 5.15.2). The `cargo audit` job in CI is what
+found them; the `gui` job is what proves the window still builds afterwards.
 
-## What changed
+## What was exposed, and what was not
 
-- **`keccak` is pinned exactly** (`=0.2.2`), the version the lockfile has been
-  building all along. `ml-kem` 0.3.7 needs `sha3` 0.12, `sha3` accepts any
-  `keccak` in 0.2, and 0.2.4 is the release that moved to edition 2024 and rustc
-  1.89. It is a direct dependency this crate never calls, and that is the price of
-  a `rust-version` that is actually true for `cargo install`.
-- **The CI check now tests what a user does.** The old one ran
-  `cargo install --path .` inside the checkout, where `.cargo/config.toml` sets
-  `incompatible-rust-versions = "fallback"` and rescued the resolution — a green
-  job that proved nothing about installing from crates.io. It now copies the tree
-  without `Cargo.lock` and without `.cargo/`, installs from that copy, and runs
-  `--selftest` on the result.
+The `ksv` command line binary never linked this tree. It is reached through the
+window's clipboard and portal code, so the GUI builds from `0.1.3` to `0.1.5` were
+the ones carrying it. A window that a crafted D-Bus message can push off the bus
+is a denial of service, not a disclosure — nothing here suggests containers,
+passwords or plaintext were ever at risk. It is still a medium advisory inside a
+binary this project ships, which is worth its own release rather than a footnote
+in the next one.
 
-Verified on 1.88.0 with neither a lockfile nor a cargo config: resolution picks
-`ml-kem 0.3.7` and `keccak 0.2.2`, the build finishes, the installed binary
-passes `--selftest` and does `seal` → `passwd` → `open`.
+## Also in this release
 
-## What did not change
+The old `keelspar` crate is now fully yanked, betas included: `cargo install
+keelspar` resolves nothing. Everything it sealed still opens in `ksv`, and
+lockfiles that already name it keep building.
 
-Everything else is `0.1.4`: the crate name `ksv`, `ksv passwd`, `inspect --deep`,
-no empty file on a failed `open`, the low-order X25519 refusal, KSV1 unchanged and
-readable from every earlier release, the same exit codes and KDF limits.
+## What is stable
 
-If you are on rustc 1.89 or newer — the normal case for a current toolchain —
-none of this applies to you, and 0.1.4 already installed fine.
+Unchanged: KSV1, the exit codes, the KDF limits, the MSRV (1.88), `ksv passwd`,
+`inspect --deep`. KSV2 remains a draft that may change before `0.2.0`.
 
 ## Verify what you downloaded
 

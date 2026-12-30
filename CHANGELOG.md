@@ -7,6 +7,27 @@ incrementing the minor version.
 
 ## [Unreleased]
 
+## [0.1.6] — 2026-12-26
+
+Two advisories in the window's D-Bus dependency tree, found by CI the day they
+were published.
+
+- **RUSTSEC-2026-0740** (medium, 5.5): `zbus` 5.19.1 — one message can cut a
+  program off from D-Bus or use up its memory. Patched in 5.19.2.
+- **RUSTSEC-2026-0741** (medium, 5.5): `zvariant` 5.15.1 — untrusted data can use
+  up memory or cause a panic. Patched in 5.15.2.
+
+`cargo update` moves `zbus`, `zbus_macros`, `zvariant` and `zvariant_utils` to the
+patched patch releases. The `ksv` command line binary never linked this tree: it
+is reached through the window's clipboard and portal code, so the GUI builds from
+`0.1.3`–`0.1.5` were the exposed ones. A window that can be pushed off D-Bus by a
+crafted message is a denial of service, not a disclosure, and nothing here suggests
+data was ever at risk — but a medium advisory in a shipped binary is worth a
+release of its own rather than a note in the next one.
+
+Also in this release: the old `keelspar` crate is fully yanked — including the
+pre-release betas.
+
 ## [0.1.5] — 2026-12-26
 
 `0.1.4` fixed `ml-kem` and missed the next crate down.
@@ -82,10 +103,9 @@ different product.
   "ksv"`), so `use ksv::…` keeps working. Only the package name in `Cargo.toml`
   and on crates.io changed.
 - Everything else is `0.1.2`: same formats, same exit codes, same MSRV (1.88).
-- The old `keelspar` crate stays on crates.io as an archive, but `0.1.0`–`0.1.2` are
-  **yanked**: `cargo install keelspar` no longer resolves, while every lockfile that
-  already names it keeps building. The pre-release betas under that name remain
-  installable by exact version.
+- The old `keelspar` crate stays on crates.io as an archive, but every version under that
+  name — `0.1.0`–`0.1.2` and the four betas — is **yanked**: `cargo install keelspar`
+  resolves nothing, while lockfiles that already name it keep building.
 
 ## [0.1.2] — 2026-12-26
 
