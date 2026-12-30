@@ -2,7 +2,7 @@
 # After a release, replace <sha256> with the line for the Windows asset in
 # SHA256SUMS. The archive holds one top-level directory, hence NestedInstallerFiles.
 PackageIdentifier: Keelspar.Ksv
-PackageVersion: 0.1.5
+PackageVersion: 0.1.6
 PackageName: Keelspar Vault
 Publisher: Keelspar
 License: Apache-2.0
@@ -13,9 +13,9 @@ Installers:
     InstallerType: zip
     NestedInstallerType: portable
     NestedInstallerFiles:
-      - RelativeFilePath: ksv-0.1.5-x86_64-pc-windows-msvc\ksv.exe
+      - RelativeFilePath: ksv-0.1.6-x86_64-pc-windows-msvc\ksv.exe
         PortableCommandAlias: ksv
-    InstallerUrl: https://github.com/keelspar/vault/releases/download/v0.1.5/ksv-0.1.5-x86_64-pc-windows-msvc.zip
-    InstallerSha256: c54b10606791a3b61f78f7b5a67d26ca53494b2a5ae6db3150f0f43bc7fe3f5a
+    InstallerUrl: https://github.com/keelspar/vault/releases/download/v0.1.6/ksv-0.1.6-x86_64-pc-windows-msvc.zip
+    InstallerSha256: b87c76597b5a3c15d427d0892f97cb839d145c603470ecbcdab4ef575fd1c31e
 ManifestType: singleton
 ManifestVersion: 1.6.0
