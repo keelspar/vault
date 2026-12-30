@@ -1,6 +1,6 @@
 [package]
 name = "ksv"
-version = "0.1.6"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -61,12 +61,19 @@ ml-kem = "=0.3.7"
 # months. A direct dependency we never call is the price of a true `rust-version`.
 keccak = "=0.2.2"
 x25519-dalek = { version = "3", features = ["static_secrets"] }
+# Pinned exactly for the same reason as `ml-kem`: a future 0.1.x of this crate may
+# raise its own rust-version, and `cargo install` (which ignores our lockfile)
+# would then need a newer compiler than the 1.88 this project promises.
+x-wing = { version = "=0.1.1", default-features = false, features = ["zeroize"] }
 
 
 [dev-dependencies]
 # Pinned by minor version so a new proptest release cannot quietly raise the floor the
 # MSRV job checks; 1.9 is the version the suite is verified against.
 proptest = "~1.12"
+# Already a direct dependency; tests build pre-0.2.0 key lines to check that they
+# are refused with a message instead of a parse error.
+base64 = "0.22"
 
 [profile.release]
 opt-level = 3

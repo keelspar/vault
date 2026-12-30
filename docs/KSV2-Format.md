@@ -115,11 +115,32 @@ password into exit code `3` instead of a confusing parse error.
 neither alone is accepted, which is the point of a hybrid — the container is as strong as the
 stronger of the two.
 
+From **0.2.0** the two halves are combined by X-Wing
+(`draft-connolly-cfrg-xwing-kem-11`, 23 September 2026), not by concatenation:
+
 ```
-shared  := x25519(ephemeral_secret, recipient_x25519_public) || mlkem768_shared_secret
-ksk     := HKDF(salt, shared, "KSV2 hybrid recipient v1")          32 bytes
-keystore_key := HKDF(salt, ksk, "KSV2 keystore key v1")            32 bytes
+ss_M    := ML-KEM-768 shared secret            (32 bytes)
+ss_X    := x25519(ephemeral_secret, recipient_x25519_public)
+shared  := SHA3-256(ss_M || ss_X || ct_X || pk_X || "\.//^\")    32 bytes
+ksk     := HKDF(salt, shared, "KSV2 hybrid recipient v1")           32 bytes
+keystore_key := HKDF(salt, ksk, "KSV2 keystore key v1")             32 bytes
 ```
+
+- `ct_X` is the ephemeral X25519 public key from the slot; `pk_X` is the recipient's X25519
+  public key; the 6-byte label is the draft's (`\.//^\`).
+- The label and the two public values are what make the secret **bound**: a ciphertext or a
+  public key cannot be re-labelled as belonging to another exchange (MAL-BIND-K-PK and
+  MAL-BIND-K-CT), which plain concatenation does not give you. TLS's hybrid groups can skip this
+  because the handshake transcript binds everything anyway; a file in someone's mailbox has no
+  transcript.
+- X-Wing is proven IND-CCA in the QROM if **either** X25519 or ML-KEM-768 holds
+  (IACR 2024/039), which is the property the hybrid is for.
+- This is the same construction HPKE registers as `MLKEM768-X25519` (KEM ID `0x647a`). It is
+  **not** TLS's `X25519MLKEM768` group: the combiners differ, so a TLS session secret and a
+  Keelspar slot secret are never the same bytes.
+- 0.1.x concatenated the halves and fed them straight to HKDF. That is what this replaces, and
+  it is why containers sealed to recipients by 0.1.x do not open in 0.2.0 (slot type `0x02`,
+  named in the error, exit 3). Password containers are unaffected.
 
 In recipient mode the commitment hangs off the **DEK**, not off a slot key:
 `commit_key := HKDF(salt, dek, "KSV2 commitment (dek) v1")`. Every recipient unwraps the same
@@ -147,7 +168,8 @@ of `n` shards recover both.
 ```
 key_block  := kb_version(1) slot_count(1) slot(s)
 slot       := 0x01 nonce(24) wrap(48)                          // password
-            | 0x02 kem_ct_len(2) kem_ct mlkem_ct kem_eph(32) nonce(24) wrap(48)   // recipient
+            | 0x03 ct_len(2) ct(1120) nonce(24) wrap(48)       // recipient, X-Wing (0.2.0+)
+            | 0x02 kem_ct_len(2) mlkem_ct kem_eph(32) nonce(24) wrap(48)   // pre-0.2.0, refused
 ```
 
 - `kb_version` is `1`. `slot_count` is `1 … 16`.
@@ -157,8 +179,13 @@ slot       := 0x01 nonce(24) wrap(48)                          // password
 - A reader tries every slot of the type it supports and stops at the first that authenticates.
   A container with one broken slot and one good slot still opens.
 - `mode` and `flags` must agree with the slots present: password mode has at least one slot of
-  type `0x01` and no `0x02`; recipient mode has at least one `0x02`, and `flags` bit 0 must be
-  set exactly when those slots are hybrid.
+  type `0x01` and no recipient slot; recipient mode has at least one `0x03`, and `flags` bit 0
+  must be set exactly when those slots are hybrid.
+- `ct` is one X-Wing ciphertext: ML-KEM-768's 1088 bytes followed by X25519's 32. The length
+  field is redundant today and kept on purpose — it is what lets a later KEM change the slot
+  without changing the parser. `ct_len` must be `1120`.
+- Slot type `0x02` is the 0.1.x recipient slot. A reader says so in as many words and refuses;
+  it does not attempt to open it with the new combiner and call the failure a wrong key.
 
 ## Payload: STREAM
 
@@ -233,32 +260,43 @@ no numbers in it is a message that teaches nobody anything.
 An X25519 exchange with a low-order public key produces an all-zero shared
 secret, which contributes nothing: it would leave the slot protected by ML-KEM
 alone. RFC 7748 §6.1 allows the check and HPKE (RFC 9180 §7.1.4) requires it, and
-so does this format — in both directions. A recipient whose `.pub` has a
-low-order X25519 half cannot be sealed to (`that public key is unusable…`, exit
-1), and a container whose ephemeral key is one does not open (exit 3, "this key
-is not one of this container's recipients"), because the ephemeral key is
-attacker-controlled bytes and a file must not be able to switch off half the
-construction.
+so does this format — in both directions.
+
+- **Sealing.** A recipient whose `.pub` has a low-order X25519 half cannot be
+  sealed to (`that public key is unusable…`, exit 1). X-Wing's own encapsulation
+  does not look at this, so Keelspar checks it with a fixed probe scalar: a point
+  of order 1, 2, 4 or 8 sends every clamped scalar to the identity.
+- **Opening.** A container whose ephemeral X25519 key is a low-order point does
+  not open (exit 3, "this key is not one of this container's recipients"), because
+  the ephemeral key is attacker-controlled bytes and a file must not be able to
+  switch off half the construction. This uses X-Wing's
+  `DecapsulationKeyRejectNonContrib`, the branch CFRG settled on for the IETF
+  standard.
 
 ## Keys on disk
 
 ```
-secret key file            public key                     fingerprint
------BEGIN KSV SECRET KEY-----   ksvpub1<base64>          first 8 bytes of
-base64(1 ‖ x25519_sk(32) ‖                                   SHA-256("KSV2 recipient
-       mlkem_seed(64))                                       fingerprint v1" ‖ pk), hex
------END KSV SECRET KEY-----
+secret key file                  public key                     fingerprint
+-----BEGIN KSV SECRET KEY-----   ksvpub2<base64>          first 8 bytes of
+base64(2 ‖ xwing_seed(32))                                   SHA-256("KSV2 recipient
+-----END KSV SECRET KEY-----                                 fingerprint v2 (X-Wing)" ‖ ek), hex
 ```
 
-The secret key file holds *seeds*, not expanded keys: 97 bytes of key material behind a 200-byte
-text wrapper, so it survives being mailed, pasted or copied between machines without a
+The secret key file holds a *seed*, not an expanded key: 33 bytes of key material behind a
+100-byte text wrapper, so it survives being mailed, pasted or copied between machines without a
 "binary file" warning. It is created mode `0600` at `open(2)` time rather than chmod-ed
 afterwards — between create and chmod there is a window, and a key file does not get one.
 
-The public key is a single line, about 1.6 KB: `ksvpub1` plus base64 of
-`1 ‖ x25519_pk(32) ‖ mlkem_ek(1184)`. The fingerprint is what two people compare out loud;
-it is short enough to read over the phone and long enough (64 bits) that guessing it is not a
-strategy.
+X-Wing expands that one 32-byte seed (SHAKE-256) into both halves, so there is no longer a
+separate X25519 scalar and ML-KEM seed to keep in step. The public key is a single line, about
+1.6 KB: `ksvpub2` plus base64 of `2 ‖ ek(1216)`, where `ek` is ML-KEM-768's 1184-byte
+encapsulation key followed by X25519's 32-byte public key. The fingerprint is what two people
+compare out loud; it is short enough to read over the phone and long enough (64 bits) that
+guessing it is not a strategy.
+
+Keys from 0.1.x (`ksvpub1`, secret `1 ‖ x25519_sk ‖ mlkem_seed`) are refused with a message that
+names them and says to run `ksv keygen` — the seed they were built from is a different seed, so
+they cannot be converted, only replaced.
 
 A slot can also be *appended* later without touching the payload — the key block is at the head
 of the coded body, so adding a recipient rewrites the first stripe and no more. (Not implemented
@@ -269,6 +307,8 @@ yet; the layout allows it.)
 - KSV1 containers stay readable forever; `ksv open` detects the format from the fingerprint.
 - `ksv seal` writes KSV1 unless `--ksv2` is given. That is deliberate: KSV2 is a draft until it
   has been through a release and a round of outside eyes.
+- **0.2.0 changed the recipient schedule and the key format.** Password-mode KSV2 containers
+  from 0.1.x open unchanged; recipient-mode ones do not, and their slots say so.
 - A KSV1-only build of `ksv` must reject a KSV2 file with "written by a newer version", not with
   "corrupt" — the fingerprint differs, the sync pattern differs, and the version byte is `2`.
 

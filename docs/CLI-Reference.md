@@ -7,6 +7,8 @@ ksv seal     <in>     -o <out.ksv> [password] [--k 8] [--parity 3] [--fast-kdf] 
 ksv open     <in.ksv> (-o <out> | --stdout) [password | --key <file>] [--force] [--quiet]
                       [--json] [--progress] [--dry-run]
 ksv verify   <in.ksv> [password] [--quiet] [--json] [--progress]
+ksv scrub    <file-or-dir>… [--recursive] [--key <f> | --password-file <f>]
+                      [--repair-dir <d>] [--force] [--json] [--quiet]
 ksv inspect  <in.ksv> [--json] [--quiet] [--deep]
 ksv repair   <in.ksv> -o <healed.ksv> [--force] [--progress] [--dry-run]
 ksv shred    <in.ksv> -o <damaged.ksv> --count 3 [--seed 7] [--force] [--progress] [--dry-run]
@@ -50,6 +52,7 @@ user believing the other was used.
 | `2` | bad usage: unknown option, missing or extra argument, empty password, `-o` pointing at the input, unparsable number |
 | `3` | wrong password (key check value mismatch) |
 | `4` | not enough shards, a container whose every shard is destroyed, or `inspect` of a container that cannot be opened — the data is lost |
+| `5` | `scrub` only: damage found, but every container still opens — repair while you can |
 
 Scripts can rely on these:
 
@@ -201,6 +204,51 @@ ksv verify nightly.ksv --password-file /run/secrets/ksv --quiet || alert "backup
 
 Reading 4 GiB through `verify` costs the same as `open` minus the disk write; on a schedule,
 verify the largest container you have and spot-check the rest.
+
+## `ksv scrub`
+
+The cron-able version of *does my backup still open?* — over as many containers as you name, in
+a directory or by path.
+
+```bash
+ksv scrub /srv/backups --recursive --password-file /run/secrets/ksv --repair-dir /srv/healed
+```
+
+```
+ok        /srv/backups/2026-12-25.ksv   KSV2  10/10 shards readable
+                                            restore test: ok
+degraded  /srv/backups/2026-12-24.ksv   KSV2  9/10 shards readable  (rebuilt into /srv/healed/2026-12-24.ksv (1 shard(s) restored))
+                                            restore test: ok
+lost      /srv/backups/2026-12-20.ksv   KSV2  7/10 shards readable  (not repairable: too few readable shards)
+                                            restore test: skipped
+```
+
+| Option | Meaning |
+|---|---|
+| `--key <file>` | also run a real restore test — decrypt and discard — with this recipient key |
+| `--password-file <f>` | the same, with a password from the first line of a file |
+| `--repair-dir <d>` | write a healed copy of every damaged but recoverable container into `d` |
+| `--recursive` | descend into subdirectories (default: only the names you gave) |
+| `--json` | one object per container, then a `{"summary":true,…}` line |
+| `--quiet` | print only containers that are not `ok` |
+| `--force` | let `--repair-dir` overwrite existing healed copies |
+
+Three exit codes carry the verdict, so nothing has to parse the text: **0** everything is fine,
+**5** damage found but every container still opens, **4** at least one container is past `k`
+readable shards, **1** something is not a container at all. A scheduler can treat `5` as a
+warning and `4` as a page.
+
+- Counting readable shards needs **no secret**: KSV2 carries a SHA-256 per shard and a CRC32 per
+  stripe fragment, and `scrub` checks both. Pass `--key` or `--password-file` when you also want
+  the plaintext proven to decrypt — that is the only check that catches a container whose slots
+  do not authenticate.
+- The wrong kind of secret is **skipped, not failed**: a recipient key against a password
+  container is a question that was not asked, and `scrub` says which flag would have asked it.
+  Reporting a failure there would send someone looking for a key they never needed.
+- KSV1 has no per-shard digest, so a KSV1 container is graded on its markers unless you give
+  `scrub` a password, which makes the restore test the authoritative answer.
+- `scrub` never writes anything except into `--repair-dir`, and repair never needs a password —
+  it works on ciphertext.
 
 ## `ksv inspect`
 
@@ -422,7 +470,7 @@ line:
 | Header | CRC32 | authenticated as AAD |
 | Wrong password check | 64-bit key id | 128-bit commitment |
 | Memory for a 400 MB file | ~2.5 GB | **10 MB**, measured both ways |
-| Key modes | password | password or recipients (X25519 + ML-KEM-768) |
+| Key modes | password | password or recipients (X-Wing: X25519 + ML-KEM-768) |
 | `repair` needs the password | no | no (it never did) |
 
 **Sealing to a public key** — no password to share, and post-quantum resistant:
@@ -433,7 +481,7 @@ ksv seal backup.tar -o backup.ksv --ksv2 --to alice.key.pub --to bob.key.pub
 ksv open backup.ksv -o backup.tar --key alice.key
 ```
 
-`--to` takes either a path to a `.pub` file or the `ksvpub1…` line itself, and repeats for each
+`--to` takes either a path to a `.pub` file or the `ksvpub2…` line itself, and repeats for each
 recipient (up to 16). The key block holds one slot per recipient, all wrapping the same data key,
 so any one of them opens the file without knowing who else can. `ksv keygen` prints the
 fingerprint — 16 hex characters — which is what two people compare when they want to be sure
@@ -450,8 +498,8 @@ is present on disk and useless.
 
 | | |
 |---|---|
-| recipient public key line | ~1.6 KB (1184-byte ML-KEM key + 32-byte X25519 key) |
-| secret key file | 195 bytes (seeds, not expanded keys) |
+| recipient public key line | ~1.62 KB (`ksvpub2` + 1216-byte X-Wing key) |
+| secret key file | 97 bytes (one 32-byte seed, not an expanded key) |
 | per-recipient overhead in a container | 1195 bytes |
 | per-shard overhead | 128 (marker) + 16 (SHA-256) + 4 per stripe fragment |
 

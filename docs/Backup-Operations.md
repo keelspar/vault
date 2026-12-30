@@ -51,6 +51,18 @@ done | mail -s "ksv health" you@example.com
 checks the password, and writes no file — so a cron job cannot leave plaintext in `/tmp` and a
 failure is one exit code away from an alarm (exit `3` wrong password, `4` too few shards).
 
+**From 0.2.0 the same job is one command, and it grades the damage instead of only reporting it:**
+
+```cron
+0 3 * * * ksv scrub /backup --recursive --password-file /etc/ksv/pw --repair-dir /backup/healed \
+  --quiet >> /var/log/ksv-scrub.log 2>&1 || logger -t ksv "scrub exit $?"
+```
+
+Exit `0` is clean, `5` is damage that still opens (heal it now — that is what `--repair-dir` is
+for), `4` is a container past `k` readable shards, `1` is something that is not a container.
+Running nightly rather than monthly matters: damage found one parity shard deep costs a
+rewrite, damage found at `k` costs the data.
+
 **Windows (Task Scheduler → Create Task → monthly):**
 
 Program: `powershell.exe`

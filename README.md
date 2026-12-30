@@ -197,6 +197,8 @@ of publication.
 ksv seal     <in>     -o <out.ksv> [password] [--k 8] [--parity 3] [--fast-kdf] [--armor]
 ksv open     <in.ksv> (-o <out> | --stdout) [password]
 ksv verify   <in.ksv> [password]              # is it still openable? writes nothing
+ksv scrub    <file-or-dir>… [--recursive] [--key <f>|--password-file <f>] [--repair-dir <d>]
+                                              # nightly health check; exit 5 = damage, still openable
 ksv inspect  <in.ksv> [--json] [--deep]         # --deep reads payloads, not just markers
 ksv repair   <in.ksv> -o <healed.ksv>         # no password — ciphertext only
 ksv shred    <in.ksv> -o <damaged.ksv> --count 3 [--seed 7]
@@ -218,6 +220,7 @@ plus distinct exit codes make the tool scriptable:
 | `2` | bad usage |
 | `3` | wrong password |
 | `4` | not enough shards, or every shard destroyed — the data is lost |
+| `5` | `scrub`: damage found, but every container still opens — repair while you can |
 
 ## A window, if you would rather not use a terminal
 
@@ -237,10 +240,18 @@ form. Details and the honest list of limits: [docs/GUI.md](docs/GUI.md).
 
 ## Beta
 
-This is **v0.1.0-beta**. It is not audited and it must not be your only copy of anything you
-cannot afford to lose. The container format is frozen for beta: files sealed today will open
-in every future 0.x and 1.x build. See [ROADMAP.md](ROADMAP.md) for npm and PyPI packages,
-streaming for multi-gigabyte files, and post-quantum key wrapping.
+This is **v0.2.0**. It is not audited and it must not be your only copy of anything you
+cannot afford to lose. KSV1 is frozen: files sealed with it open in every future build. KSV2 is
+still a draft and may change before 1.0 — 0.2.0 itself changed the recipient schedule, so
+recipient-mode containers sealed by 0.1.x do not open in this build (they say so, with exit
+code 3; password containers are unaffected).
+
+Recipients are sealed to with **X-Wing** (`X25519` + `ML-KEM-768`, the combiner from
+`draft-connolly-cfrg-xwing-kem-11` and HPKE's `MLKEM768-X25519`), so a stored container is not
+retroactively readable by a quantum computer, and the two halves are bound to the ciphertext
+rather than merely concatenated. See [docs/KSV2-Format.md](docs/KSV2-Format.md) for the
+reasoning. [ROADMAP.md](ROADMAP.md) lists what is still missing — ML-DSA container signatures,
+M-of-N secret sharing, npm and PyPI packages.
 
 ## License
 

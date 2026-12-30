@@ -7,6 +7,99 @@ incrementing the minor version.
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-26
+
+Recipient slots move to X-Wing, and `scrub` makes damage findable before it is
+recovery.
+
+### Changed — recipient keys are X-Wing now
+
+0.1.x combined the two halves of the hybrid by concatenation:
+`shared := x25519_ss ‖ mlkem_ss`, straight into HKDF. That is the shape TLS uses
+for its hybrid groups, and it is safe there for a reason that does not hold here:
+TLS authenticates the whole handshake transcript, so the two shared secrets are
+bound to the exchange by something else. A container sitting in a mailbox has no
+transcript. Copying the concatenation into a file format copies the part that was
+only ever safe by accident.
+
+0.2.0 uses the X-Wing combiner from `draft-connolly-cfrg-xwing-kem-11`
+(23 September 2026):
+
+```
+shared := SHA3-256(ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ "\\.//^\\")
+```
+
+- **MAL-BIND-K-PK and MAL-BIND-K-CT**: a ciphertext or a public key cannot be
+  re-labelled as belonging to a different exchange.
+- **IND-CCA in the QROM if either half holds** (IACR 2024/039) — the property the
+  hybrid exists for, now with a proof that covers the combination and not just the
+  components.
+- The same construction HPKE registers as `MLKEM768-X25519` (KEM ID `0x647a`).
+  Deliberately *not* TLS's `X25519MLKEM768`: the combiners differ, so secrets from
+  one are never secrets from the other, and this build never accepts a TLS-shaped
+  blob.
+
+Implemented on the `x-wing` crate (0.1.1, pinned exactly), and checked against the
+three known-answer vectors from the draft's appendix, which now run in the test
+suite — so the claim "we use X-Wing" is tested against the draft, not against our
+own arithmetic.
+
+**This changes the key format and the recipient slot.** Secret keys are one
+32-byte seed (`base64(2 ‖ seed)`), public keys are `ksvpub2` + 1216-byte X-Wing
+encapsulation keys, and the fingerprint domain string names X-Wing. Keys from
+0.1.x are refused with a message that names them and points at `ksv keygen`: the
+seed they were built from is a different seed, so there is nothing to convert.
+
+Recipient slots become type `0x03` (`ct_len ‖ ct(1120) ‖ nonce ‖ wrap`). Slot type
+`0x02` — what 0.1.x wrote — is refused in as many words ("sealed to recipients by
+ksv 0.1.x … cannot be opened by this build at all, whatever key you use", exit 3)
+instead of being attempted and blamed on the key. **Password-mode containers from
+0.1.x, KSV1 and KSV2, open unchanged.**
+
+The low-order-point refusals stay, in both directions. X-Wing's own encapsulation
+does not look at whether the recipient's X25519 half is a low-order point, so
+sealing checks it with a fixed probe scalar; opening uses
+`DecapsulationKeyRejectNonContrib`, the branch CFRG settled on for the IETF
+standard.
+
+### Added — `ksv scrub`
+
+The cron-able version of *does my backup still open?*, over files or whole
+directories:
+
+```bash
+ksv scrub /srv/backups --recursive --password-file /run/secrets/ksv --repair-dir /srv/healed
+```
+
+- counts readable shards from the container's own SHA-256 and CRC32 with **no
+  secret at all**, and with `--key`/`--password-file` also proves the plaintext
+  decrypts;
+- grades the result in the exit code: `0` clean, **`5` damage but still
+  recoverable**, `4` past `k` shards, `1` not a container. `5` is new, and it is
+  the point: the warning that arrives while the damage is still cheap;
+- `--repair-dir` writes a healed copy of every damaged-but-recoverable container —
+  no password needed, because repair works on ciphertext;
+- the wrong kind of secret is reported as *skipped*, not failed: a recipient key
+  against a password container is a question that was not asked.
+
+### Not in this release
+
+- **No ML-DSA container signatures.** FIPS 204 is final and `ml-dsa` builds on the
+  MSRV, but a signature scheme is a new key type, a new threat model and a new
+  answer to "who signed this, and why should you care" — it is not a feature to
+  bolt onto a release whose subject is the KEM.
+- **No HQC.** FIPS 207 is not published; HQC stays the mandated backup to ML-KEM,
+  not a replacement, and its keys are 7–21 KB.
+- **No threshold/secret-sharing recovery.** `ksv scrub` covers "is it still
+  there"; splitting a key M-of-N is a different promise.
+
+### Verified
+
+`cargo fmt` clean, `cargo clippy --all-targets` silent, lib 134, `tests/vault.rs`
+57, `rs_differential` 5, `properties` 6, `vectors` 6 — all green on rustc 1.88.0.
+MSRV stays 1.88: `x-wing` 0.1.1 declares 1.85 and is pinned exactly for the same
+reason `ml-kem` is.
+
 ## [0.1.6] — 2026-12-26
 
 Two advisories in the window's D-Bus dependency tree, found by CI the day they

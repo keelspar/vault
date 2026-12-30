@@ -1,4 +1,4 @@
-.TH KSV 1 "2026-12-26" "ksv 0.1.6" "User Commands"
+.TH KSV 1 "2026-12-26" "ksv 0.2.0" "User Commands"
 .SH NAME
 ksv \- seal a file into an encrypted container that survives losing shards
 .SH SYNOPSIS
@@ -33,6 +33,18 @@ ksv \- seal a file into an encrypted container that survives losing shards
 .I in.ksv
 .RI [ password ]
 .RB [ \-\-quiet | \-\-json ]
+.br
+.B ksv scrub
+.I file-or-dir
+.RI [ more... ]
+.RB [ \-\-recursive ]
+.RB [ \-\-key
+.IR file ]
+.RB [ \-\-password\-file
+.IR file ]
+.RB [ \-\-repair\-dir
+.IR dir ]
+.RB [ \-\-json | \-\-quiet ]
 .br
 .B ksv inspect
 .I in.ksv
@@ -189,6 +201,9 @@ wrong password; decided by a key check value before any decryption.
 .TP
 .B 4
 not enough shards, or the data is lost.
+.TP
+.B 5
+\fBscrub\fR only: damage found, but every container still opens.
 .SH EXAMPLES
 Seal a file, damaging two shards later if you like:
 .PP

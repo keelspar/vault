@@ -1717,7 +1717,10 @@ fn cli_pubkey_matches_the_generated_file() {
     let printed = String::from_utf8(st.stdout).unwrap().trim().to_string();
     let stored = std::fs::read_to_string(format!("{}.pub", key.display())).unwrap();
     assert_eq!(printed, stored.trim());
-    assert!(printed.starts_with("ksvpub1"));
+    assert!(
+        printed.starts_with("ksvpub2"),
+        "0.2.0 keys are X-Wing-shaped: {printed}"
+    );
 }
 
 /// Regression: KSV2's default KDF is 256 MiB, but the reader checked it against
@@ -2233,4 +2236,289 @@ fn cli_inspect_deep_measures_the_payloads() {
 
     let deep = run_ksv2_json_inspect(&broken, true);
     assert_eq!(json_field(&deep, "readable"), "4", "two shards are gone");
+}
+
+// ------------------------------------------------------------------ scrub
+
+/// `scrub` is the cron-able half of the recovery story, so its contract is the
+/// exit code: 0 all good, 5 damaged but recoverable, 4 lost.
+#[test]
+fn cli_scrub_grades_containers_by_exit_code() {
+    let dir = scratch("scrub-codes");
+    let c = make_container(&dir, 4, 2);
+
+    let clean = run(&["scrub", c.to_str().unwrap()]);
+    assert_eq!(clean.status.code(), Some(0), "a clean container is exit 0");
+    let text = String::from_utf8_lossy(&clean.stdout);
+    assert!(text.contains("6/6 shards readable"), "{text}");
+
+    let one_gone = dir.join("one-gone.ksv");
+    assert!(run(&[
+        "shred",
+        c.to_str().unwrap(),
+        "-o",
+        one_gone.to_str().unwrap(),
+        "--count",
+        "1",
+        "--seed",
+        "3",
+    ])
+    .status
+    .success());
+    let degraded = run(&["scrub", one_gone.to_str().unwrap()]);
+    assert_eq!(
+        degraded.status.code(),
+        Some(5),
+        "damage that still opens is exit 5"
+    );
+    assert!(String::from_utf8_lossy(&degraded.stdout).contains("degraded"));
+
+    let three_gone = dir.join("three-gone.ksv");
+    assert!(run(&[
+        "shred",
+        c.to_str().unwrap(),
+        "-o",
+        three_gone.to_str().unwrap(),
+        "--count",
+        "3",
+        "--seed",
+        "4",
+    ])
+    .status
+    .success());
+    let lost = run(&["scrub", three_gone.to_str().unwrap()]);
+    assert_eq!(lost.status.code(), Some(4), "past k shards is data loss");
+
+    // The worst news in the directory wins, whatever order the files come in.
+    let mut ours = vec![c.to_str().unwrap().to_string()];
+    ours.push(one_gone.to_str().unwrap().to_string());
+    let mut args = vec!["scrub".to_string()];
+    args.extend(ours);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let both = run(&refs);
+    assert_eq!(both.status.code(), Some(5));
+}
+
+/// A restore test is the only thing that proves the shards still decrypt, and it
+/// has to distinguish "wrong secret" from "wrong kind of secret": calling a
+/// password container failed because you passed a key sends you hunting for a
+/// key you never needed.
+#[test]
+fn cli_scrub_restore_test_reports_what_it_actually_did() {
+    let dir = scratch("scrub-restore");
+    let c = make_container(&dir, 4, 2);
+    let pw_file = dir.join("pw.txt");
+    std::fs::write(&pw_file, "pass\n").unwrap();
+
+    let ok = run(&[
+        "scrub",
+        c.to_str().unwrap(),
+        "--password-file",
+        pw_file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(ok.status.code(), Some(0));
+    let json = String::from_utf8_lossy(&ok.stdout);
+    assert!(json.contains("\"restore\":\"ok\""), "{json}");
+    assert!(json.contains("\"summary\":true"), "{json}");
+    assert_eq!(json_field(&json, "summary"), "true");
+    assert_eq!(json_field(&json, "ok"), "1");
+
+    let wrong = dir.join("wrong.txt");
+    std::fs::write(&wrong, "not-the-password\n").unwrap();
+    let bad = run(&[
+        "scrub",
+        c.to_str().unwrap(),
+        "--password-file",
+        wrong.to_str().unwrap(),
+    ]);
+    assert_eq!(bad.status.code(), Some(1), "a failed restore is exit 1");
+    assert!(String::from_utf8_lossy(&bad.stdout).contains("restore test: failed"));
+
+    // A recipient key against a password container: not a failure, a question
+    // that was not asked.
+    let key = dir.join("k.key");
+    assert!(run(&["keygen", "-o", key.to_str().unwrap(), "--quiet"])
+        .status
+        .success());
+    let skipped = run(&["scrub", c.to_str().unwrap(), "--key", key.to_str().unwrap()]);
+    assert_eq!(skipped.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&skipped.stdout);
+    assert!(text.contains("restore test: skipped"), "{text}");
+    assert!(text.contains("KSV1 has no recipient slots"), "{text}");
+}
+
+/// `--repair-dir` is what makes the warning actionable: the repaired copy has to
+/// open, which is the only proof that the rebuild was real.
+#[test]
+fn cli_scrub_repairs_into_a_directory() {
+    let dir = scratch("scrub-repair");
+    let c = make_container(&dir, 4, 2);
+    let broken = dir.join("broken.ksv");
+    assert!(run(&[
+        "shred",
+        c.to_str().unwrap(),
+        "-o",
+        broken.to_str().unwrap(),
+        "--count",
+        "2",
+        "--seed",
+        "8",
+    ])
+    .status
+    .success());
+
+    let fixed_dir = dir.join("fixed");
+    let st = run(&[
+        "scrub",
+        broken.to_str().unwrap(),
+        "--repair-dir",
+        fixed_dir.to_str().unwrap(),
+    ]);
+    assert_eq!(st.status.code(), Some(5), "damage was reported");
+    let fixed = fixed_dir.join("broken.ksv");
+    assert!(fixed.exists(), "no healed copy was written");
+
+    let out = dir.join("out.bin");
+    let open = run(&[
+        "open",
+        fixed.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+        "-p",
+        "pass",
+    ]);
+    assert!(
+        open.status.success(),
+        "{}",
+        String::from_utf8_lossy(&open.stderr)
+    );
+    assert_eq!(
+        std::fs::read(&out).unwrap(),
+        std::fs::read(dir.join("secret.db")).unwrap(),
+        "the healed copy must open to the original plaintext"
+    );
+}
+
+// ---------------------------------------------------------------- X-Wing
+
+/// The recipient path end to end: keygen, seal to the public key, open with the
+/// secret one. This is the path 0.2.0 changed the KEM under, so it is tested
+/// through the CLI and not only in the unit tests.
+#[test]
+fn cli_x_wing_keys_seal_and_open() {
+    let dir = scratch("xwing");
+    let key = dir.join("ksv.key");
+    assert!(run(&["keygen", "-o", key.to_str().unwrap(), "--quiet"])
+        .status
+        .success());
+    let pub_path = dir.join("ksv.key.pub");
+    let pub_line = std::fs::read_to_string(&pub_path).unwrap();
+    assert!(
+        pub_line.starts_with("ksvpub2"),
+        "public key is not X-Wing-shaped: {pub_line}"
+    );
+
+    let plain = dir.join("secret.db");
+    std::fs::write(&plain, payload(90_000)).unwrap();
+    let c = dir.join("to-recipient.ksv2");
+    let seal = run(&[
+        "seal",
+        plain.to_str().unwrap(),
+        "-o",
+        c.to_str().unwrap(),
+        "--ksv2",
+        "--fast-kdf",
+        "--to",
+        pub_path.to_str().unwrap(),
+    ]);
+    assert!(
+        seal.status.success(),
+        "{}",
+        String::from_utf8_lossy(&seal.stderr)
+    );
+
+    let out = dir.join("out.bin");
+    let open = run(&[
+        "open",
+        c.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+        "--key",
+        key.to_str().unwrap(),
+    ]);
+    assert!(
+        open.status.success(),
+        "{}",
+        String::from_utf8_lossy(&open.stderr)
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), payload(90_000));
+
+    // A password is not a key: the slot must not open, and the exit code says so.
+    let no_key = run(&[
+        "open",
+        c.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+        "-p",
+        "pass",
+    ]);
+    assert_eq!(no_key.status.code().map(|c| c == 3 || c == 1), Some(true));
+
+    // `pubkey` must reproduce the same line and fingerprint from the secret file.
+    let again = run(&["pubkey", key.to_str().unwrap(), "--quiet"]);
+    assert_eq!(
+        String::from_utf8_lossy(&again.stdout).trim(),
+        pub_line.trim()
+    );
+}
+
+/// Keys and containers from 0.1.x must be refused with an explanation, not
+/// misread. A silent misread here would look like "the key does not fit".
+#[test]
+fn cli_names_pre_x_wing_keys_instead_of_misreading_them() {
+    use base64::Engine as _;
+    let dir = scratch("legacy-key");
+
+    let mut secret_body = vec![1u8];
+    secret_body.extend_from_slice(&[0x11; 32]);
+    secret_body.extend_from_slice(&[0x22; 64]);
+    let secret_text = format!(
+        "-----BEGIN KSV SECRET KEY-----\n{}\n-----END KSV SECRET KEY-----\n",
+        base64::engine::general_purpose::STANDARD.encode(&secret_body)
+    );
+    let secret_path = dir.join("old.key");
+    std::fs::write(&secret_path, secret_text).unwrap();
+
+    let plain = dir.join("secret.db");
+    std::fs::write(&plain, payload(1000)).unwrap();
+    let out = run(&["pubkey", secret_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("pre-X-Wing"), "stderr: {err}");
+    assert!(err.contains("keygen"), "stderr: {err}");
+
+    let mut pub_body = vec![1u8];
+    pub_body.extend_from_slice(&[0x33; 32]);
+    pub_body.extend_from_slice(&[0x44; 1184]);
+    let pub_line = format!(
+        "ksvpub1{}",
+        base64::engine::general_purpose::STANDARD.encode(&pub_body)
+    );
+    let pub_path = dir.join("old.key.pub");
+    std::fs::write(&pub_path, format!("{pub_line}\n")).unwrap();
+
+    let seal = run(&[
+        "seal",
+        plain.to_str().unwrap(),
+        "-o",
+        dir.join("out.ksv2").to_str().unwrap(),
+        "--ksv2",
+        "--fast-kdf",
+        "--to",
+        pub_path.to_str().unwrap(),
+    ]);
+    assert_eq!(seal.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&seal.stderr);
+    assert!(err.contains("pre-X-Wing"), "stderr: {err}");
 }

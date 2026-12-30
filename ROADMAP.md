@@ -2,13 +2,13 @@
 
 Versions follow [SemVer 2.0.0](https://semver.org) with a pre-1.0 convention: while the major
 version is `0`, a **breaking change bumps the minor** version and a fix bumps the patch.
-Pre-releases carry a suffix: `0.1.0-beta.2`, `0.1.0-beta.2`, `0.2.0-rc.1`.
+Pre-releases carry a suffix: `0.1.0-beta.2`, `0.2.0-rc.1`.
 
 Two version axes exist and must not be confused:
 
 | Axis | Value | Changes when |
 |---|---|---|
-| Product version | `0.1.0-beta.2` | anything ships |
+| Product version | `0.2.0` | anything ships |
 | Container format | `KSV1` | the on-disk bytes change (never during the beta line) |
 
 A future `KSV2` would be announced by the version and algorithm bytes inside every marker, so
@@ -19,6 +19,16 @@ Detailed guidance lives in [`docs/Versioning-and-Roadmap.md`](docs/Versioning-an
 
 ---
 
+## Shipped in 0.2.0
+
+- **Recipient keys are X-Wing** (`X25519` + `ML-KEM-768`, combiner from
+  `draft-connolly-cfrg-xwing-kem-11`, HPKE's `MLKEM768-X25519`): bound to the
+  ciphertext and public keys instead of concatenated, with a QROM proof that covers
+  the combination. Key format and recipient slots changed with it — see
+  [`CHANGELOG.md`](CHANGELOG.md).
+- **`ksv scrub`** — nightly health check over files or directories, with exit code
+  `5` for "damaged but still openable" and `--repair-dir` to heal while it is cheap.
+
 ## Shipped in 0.1.0-beta.2
 
 - `--password-file` and `-p -` (stdin), so passphrases can stay out of shell history.
@@ -28,10 +38,17 @@ Detailed guidance lives in [`docs/Versioning-and-Roadmap.md`](docs/Versioning-an
 - `cargo audit` and a 1.88.0 MSRV build in CI.
 - `ksv self-update`, explicit and signature-checked, plus signed `SHA256SUMS` for every release.
 
-## 0.2 — practical scale
+## Next — practical scale
 
-- [ ] **Streaming seal and open.** Files larger than RAM are the most common limitation
-      today: the whole file is buffered, so 5 GB needs ~7 GB free.
+- [x] **Streaming seal and open** for KSV2 (`--ksv2`): 400 MB costs ~10 MB of RSS.
+      KSV1 still buffers the whole file, and is frozen that way on purpose.
+- [ ] **Streaming for KSV1** — it would change nothing on disk, but KSV1's whole
+      implementation assumes the container is in memory, so this is a rewrite of the
+      KSV1 path, not a flag.
+- [ ] **ML-DSA-65 container signatures** (FIPS 204): "who signed this, and why
+      should you care" is a threat model of its own.
+- [ ] **M-of-N secret sharing** for recipient keys — `scrub` answers "is it still
+      there"; splitting a key between five people is a different promise.
 - [ ] **Separate shard files** (`vault.ksv.0 … vault.ksv.n`), so `k` of `n` can live on
       different disks, machines or providers.
 - [ ] **`ksv rekey`** — change the password by re-wrapping the 48-byte DEK, without

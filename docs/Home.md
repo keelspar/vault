@@ -43,6 +43,7 @@ ksv passwd vault.ksv -p 'old' --new-password 'new'     # re-key: plaintext never
 ksv inspect damaged.ksv                                  # 8/11 present — openable
 ksv open damaged.ksv -o restored.db -p "passphrase"      # byte-identical
 ksv verify damaged.ksv -p "passphrase"                   # openable? writes nothing
+ksv scrub damaged.ksv --password-file pw.txt --repair-dir healed-dir/  # nightly check + heal
 ksv repair damaged.ksv -o healed.ksv                     # needs no password
 ksv open healed.ksv --stdout -p "passphrase" | tar -x    # straight into a pipe
 ```

@@ -88,8 +88,9 @@ one setting that matters most, **KSV2**, is off in most people's mental model of
   19 MiB and one key for everything. An attacker who steals the container pays
   256 MiB of memory and three passes for *each* guess instead of 19 MiB and two.
   The checkbox writes KSV1 for the one case that needs it: an older `ksv` that
-  predates the format. KSV2 is a draft and will change before 0.2.0 — the
-  tooltip says so rather than letting a checkbox imply otherwise.
+  predates the format. KSV2 is still a draft and may change before 1.0 (0.2.0
+  changed its recipient schedule) — the tooltip says so rather than letting a
+  checkbox imply otherwise.
 - **A weak password is refused, not merely noted.** Below 12 characters, a
   dictionary word (`password1234` included), a single repeated character or a
   straight run, the window states the reason and offers "Encrypt anyway". These

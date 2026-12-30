@@ -124,11 +124,32 @@ caused by damage. Check, in this order:
 
 The password cannot be recovered. There is no backdoor, no hint, no support override.
 
+## Step 8 — catch it next time, before it is a recovery
+
+Recovery is what you do after the damage won; the cheaper move is to find it while it is still
+one parity shard. From 0.2.0 that is one command, and it is built to run from cron:
+
+```bash
+ksv scrub /srv/backups --recursive --password-file /run/secrets/ksv --repair-dir /srv/healed
+```
+
+- exit `0` — everything opens and no shard is damaged;
+- exit `5` — damage, but every container still opens. This is the warning you want, because it
+  is the last one you get for free: add `--repair-dir` and the healed copies are rewritten from
+  the surviving shards, no password needed for the repair itself;
+- exit `4` — at least one container is past `k` readable shards. That is a page, not a log line;
+- exit `1` — something in the path is not a container at all.
+
+`scrub` counts readable shards without any secret (KSV2 carries a per-shard SHA-256 and per-
+stripe CRC32); pass `--password-file` or `--key` when you also want the plaintext proven to
+decrypt. A backup that has never been decrypted is a backup you are guessing about.
+
 ## What to do afterwards
 
 1. Re-run the drill from [Getting Started](Getting-Started.md) on the healed file so you know
    the recovery path still works.
 2. Add the health check described in [Backup Operations](Backup-Operations.md) — the point of
-   this tool is to catch damage at 9% instead of at 100%.
+   this tool is to catch damage at 9% instead of at 100%. `ksv scrub` is that check; it exits
+   `5` before it exits `4`.
 3. If the damage came from a specific event (a bad sync client, a flaky drive, a truncated
    upload), fix that too. Redundancy buys you time; it does not fix the source.

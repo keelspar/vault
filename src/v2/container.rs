@@ -37,7 +37,11 @@ pub enum OpenKey<'a> {
 }
 
 pub const SLOT_PASSWORD: u8 = 0x01;
-pub const SLOT_RECIPIENT: u8 = 0x02;
+/// Recipient slot as 0.1.x wrote it: `mlkem_ct ‖ x25519_eph`, concatenated and
+/// fed to HKDF with no binding. Read only far enough to name it in an error.
+pub const SLOT_RECIPIENT_LEGACY: u8 = 0x02;
+/// Recipient slot from 0.2.0 on: a single X-Wing ciphertext.
+pub const SLOT_RECIPIENT: u8 = 0x03;
 pub const KB_VERSION: u8 = 1;
 pub const MAX_SLOTS: usize = 16;
 
@@ -133,11 +137,14 @@ pub fn password_block_len() -> usize {
     2 + 1 + keys::NONCE_LEN + keys::WRAP_LEN
 }
 
-/// A recipient slot is `0x02 ‖ mlkem_ct_len(2) ‖ mlkem_ct ‖ eph(32) ‖ nonce(24) ‖ wrap(48)`,
-/// so its size is fixed by the KEM parameters and the header can carry the key
-/// block length before a single recipient has been encapsulated to.
+/// A recipient slot is `0x03 ‖ ct_len(2) ‖ ct ‖ nonce(24) ‖ wrap(48)`, where `ct`
+/// is an X-Wing ciphertext (ML-KEM-768's 1088 bytes followed by X25519's 32). Its
+/// size is fixed by the KEM parameters, so the header can carry the key block
+/// length before a single recipient has been encapsulated to. The length field is
+/// redundant today and kept deliberately: it is what lets a later KEM change the
+/// slot without changing the parser.
 pub fn recipient_slot_len() -> usize {
-    1 + 2 + recipient::MLKEM_CT_LEN + recipient::X25519_PK_LEN + keys::NONCE_LEN + keys::WRAP_LEN
+    1 + 2 + recipient::XWING_CT_LEN + keys::NONCE_LEN + keys::WRAP_LEN
 }
 
 pub fn recipients_block_len(count: usize) -> usize {
@@ -160,9 +167,8 @@ fn build_recipients_block(
         crate::vault::os_random(&mut nonce_bytes);
         let wrapped = keys::wrap(&rk.keystore, &nonce_bytes, dek, core);
         kb.push(SLOT_RECIPIENT);
-        kb.extend_from_slice(&(enc.mlkem_ct.len() as u16).to_le_bytes());
-        kb.extend_from_slice(&enc.mlkem_ct);
-        kb.extend_from_slice(&enc.x25519_eph_pub);
+        kb.extend_from_slice(&(enc.ct.len() as u16).to_le_bytes());
+        kb.extend_from_slice(&enc.ct);
         kb.extend_from_slice(&nonce_bytes);
         kb.extend_from_slice(&wrapped);
     }
@@ -170,55 +176,75 @@ fn build_recipients_block(
     Ok(kb)
 }
 
+/// Try every slot in the key block with one recipient's secret key.
+///
+/// `Err` is only for the cases where "this key does not open it" would be a lie:
+/// a key block that is not shaped like a key block, and a container sealed under
+/// the 0.1.x recipient schedule, which this build cannot open *at all* and must
+/// say so instead of blaming the key.
 fn unwrap_recipients_block(
     kb: &[u8],
     sk: &SecretKeyBundle,
     salt: &[u8; SALT_LEN],
     core: &[u8; CORE_LEN],
-) -> Option<Secret> {
+) -> Result<Secret, Error> {
+    let not_our_slot = || {
+        Error::WrongKey(
+            "this key is not one of this container's recipients — check the fingerprint you \
+             were given"
+                .into(),
+        )
+    };
     if kb.len() < 2 || kb[0] != KB_VERSION {
-        return None;
+        return Err(Error::Corrupt);
     }
     let slots = kb[1] as usize;
     if slots == 0 || slots > MAX_SLOTS {
-        return None;
+        return Err(Error::Corrupt);
     }
     let mut pos = 2usize;
     for _ in 0..slots {
-        let kind = *kb.get(pos)?;
+        let kind = *kb.get(pos).ok_or(Error::Corrupt)?;
         pos += 1;
         match kind {
             SLOT_RECIPIENT => {
-                let len_bytes = kb.get(pos..pos + 2)?;
-                let mlkem_len = u16::from_le_bytes([len_bytes[0], len_bytes[1]]) as usize;
+                let len_bytes = kb.get(pos..pos + 2).ok_or(Error::Corrupt)?;
+                let ct_len = u16::from_le_bytes([len_bytes[0], len_bytes[1]]) as usize;
                 pos += 2;
-                let mlkem_ct = kb.get(pos..pos + mlkem_len)?.to_vec();
-                pos += mlkem_len;
-                let mut eph = [0u8; recipient::X25519_PK_LEN];
-                eph.copy_from_slice(kb.get(pos..pos + recipient::X25519_PK_LEN)?);
-                pos += recipient::X25519_PK_LEN;
+                let ct = kb.get(pos..pos + ct_len).ok_or(Error::Corrupt)?.to_vec();
+                pos += ct_len;
                 let mut nonce_bytes = [0u8; keys::NONCE_LEN];
-                nonce_bytes.copy_from_slice(kb.get(pos..pos + keys::NONCE_LEN)?);
+                nonce_bytes
+                    .copy_from_slice(kb.get(pos..pos + keys::NONCE_LEN).ok_or(Error::Corrupt)?);
                 pos += keys::NONCE_LEN;
-                let wrapped = kb.get(pos..pos + keys::WRAP_LEN)?;
+                let wrapped = kb.get(pos..pos + keys::WRAP_LEN).ok_or(Error::Corrupt)?;
                 pos += keys::WRAP_LEN;
-                if let Some(shared) = sk.decapsulate(&mlkem_ct, &eph) {
+                if let Some(shared) = sk.decapsulate(&ct) {
                     let rk = keys::recipient_keys(shared.as_ref(), salt);
                     if let Some(dek) = keys::unwrap(&rk.keystore, &nonce_bytes, wrapped, core) {
-                        return Some(dek);
+                        return Ok(dek);
                     }
                 }
+            }
+            SLOT_RECIPIENT_LEGACY => {
+                return Err(Error::WrongKey(
+                    "this container was sealed to recipients by ksv 0.1.x, before recipient keys \
+                     moved to the X-Wing combiner (0.2.0) — its slots cannot be opened by this \
+                     build at all, whatever key you use. Open it with ksv 0.1.6 if you still have \
+                     one, or ask the sender to re-seal it"
+                        .into(),
+                ));
             }
             SLOT_PASSWORD => {
                 pos += keys::NONCE_LEN + keys::WRAP_LEN;
                 if pos > kb.len() {
-                    return None;
+                    return Err(Error::Corrupt);
                 }
             }
-            _ => return None,
+            _ => return Err(Error::Corrupt),
         }
     }
-    None
+    Err(not_our_slot())
 }
 
 fn build_password_block(pk: &keys::PasswordKeys, dek: &Secret, core: &[u8; CORE_LEN]) -> Vec<u8> {
@@ -267,6 +293,15 @@ fn unwrap_password_block(
                 }
             }
             SLOT_RECIPIENT => {
+                // `ct_len(2) ‖ ct ‖ nonce(24) ‖ wrap(48)`
+                let len_bytes = kb.get(pos..pos + 2).ok_or(Error::Corrupt)?;
+                let ct_len = u16::from_le_bytes([len_bytes[0], len_bytes[1]]) as usize;
+                pos += 2 + ct_len + keys::NONCE_LEN + keys::WRAP_LEN;
+                if pos > kb.len() {
+                    return Err(Error::Corrupt);
+                }
+            }
+            SLOT_RECIPIENT_LEGACY => {
                 // `mlkem_ct_len(2) ‖ mlkem_ct ‖ x25519_eph(32) ‖ nonce(24) ‖ wrap(48)`
                 let len_bytes = kb.get(pos..pos + 2).ok_or(Error::Corrupt)?;
                 let mlkem_len = u16::from_le_bytes([len_bytes[0], len_bytes[1]]) as usize;
@@ -755,13 +790,7 @@ pub fn open_with_key<R: Read + Seek, W: Write>(
             unwrap_password_block(&kb, &pk, &core)?
         }
         OpenKey::Secret(sk) => {
-            let dek = unwrap_recipients_block(&kb, sk, &m.salt, &core).ok_or_else(|| {
-                Error::WrongKey(
-                    "this key is not one of this container's recipients — check the fingerprint \
-                     you were given"
-                        .into(),
-                )
-            })?;
+            let dek = unwrap_recipients_block(&kb, sk, &m.salt, &core)?;
             let expect = keys::commitment(&keys::dek_commit_key(&dek, &m.salt), &core);
             if expect != m.commitment {
                 return Err(Error::Corrupt);

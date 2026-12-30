@@ -2,7 +2,7 @@
 // Copyright 2026 Keelspar
 
 use std::fs;
-use std::io::{Read, Seek, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -22,11 +22,13 @@ USAGE:
   ksv seal <input> -o <out.ksv> [password] [--k 8] [--parity 2] [--fast-kdf] [--armor]
            [--ksv2 [--chunk 65536] [--to <pub>]…]  # KSV2: HKDF subkeys, STREAM, PQ recipients
   ksv open <in.ksv> (-o <output> | --stdout) [password | --key <file>]
-  ksv keygen [-o <ksv.key>]                # hybrid X25519 + ML-KEM-768 key pair
+  ksv keygen [-o <ksv.key>]                # X-Wing key pair (X25519 + ML-KEM-768)
   ksv pubkey <ksv.key>                     # print the public half again
   ksv armor <in.ksv> [-o <out.asc>]        # container -> paste-safe text
   ksv dearmor <in.asc> [-o <out.ksv>]      # paste-safe text -> container
   ksv verify <in.ksv> [password] [--quiet] [--json]
+  ksv scrub <file-or-dir>… [--recursive] [--key <f> | --password-file <f>]
+                           [--repair-dir <d>] [--json] [--quiet]   # nightly health check
   ksv inspect <in.ksv> [--json] [--quiet]
   ksv repair <in.ksv> -o <out.ksv>
   ksv shred <in.ksv> -o <damaged.ksv> --count 2 [--seed 7]
@@ -60,6 +62,12 @@ OPTIONS:
       --stdout       write the plaintext to stdout instead of a file (open)
       --quiet        no summary, only errors — for scripts (any command)
       --deep         read every shard payload instead of counting markers (inspect)
+      --recursive    walk subdirectories (scrub)
+      --key <file>   also run a real restore test with this recipient key (scrub)
+      --password-file <f>
+                     also run a real restore test with this password (scrub)
+      --repair-dir <d>
+                     write a healed copy of any damaged container into d (scrub)
       --progress     a progress line on stderr (on by default when stderr is a terminal)
       --dry-run      do the work, report what would be written, write nothing
       --check        self-update: only report the latest release
@@ -78,6 +86,7 @@ EXIT CODES:
   2  bad usage (unknown option, missing argument)
   3  wrong password
   4  not enough shards — the data is lost
+  5  (scrub) damage found, but every container still opens — repair while you can
 ";
 
 /// A failure with the exit code the shell should see.
@@ -670,6 +679,569 @@ fn write_secret(path: &str, data: &[u8], force: bool) -> Result<(), Fail> {
 fn load_secret_key(path: &str) -> Result<v2::recipient::SecretKeyBundle, Fail> {
     let text = fs::read_to_string(path).map_err(|e| Fail::io(format!("read {path}: {e}")))?;
     v2::recipient::SecretKeyBundle::from_text(&text).map_err(Fail::from)
+}
+
+// ---------------------------------------------------------------- scrub ----
+
+/// How bad one container's news is. Ordered, because the exit code is the worst
+/// news from the whole run.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ScrubStatus {
+    Ok,
+    /// Damage, but the container still opens: `--repair-dir` can rebuild it.
+    Degraded,
+    /// Not a container, unreadable, or a restore test that did not decrypt.
+    Broken,
+    /// Fewer readable shards than `k`: the plaintext is gone.
+    Lost,
+}
+
+impl ScrubStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            ScrubStatus::Ok => "ok",
+            ScrubStatus::Degraded => "degraded",
+            ScrubStatus::Broken => "broken",
+            ScrubStatus::Lost => "lost",
+        }
+    }
+
+    /// 0 is everything, 1 is a container this build cannot read at all, 4 is the
+    /// code `open` uses for "the data is lost", and 5 is new: damage that a
+    /// nightly job should report but that is not (yet) data loss.
+    fn exit(self) -> u8 {
+        match self {
+            ScrubStatus::Ok => 0,
+            ScrubStatus::Broken => 1,
+            ScrubStatus::Lost => 4,
+            ScrubStatus::Degraded => 5,
+        }
+    }
+}
+
+/// What `scrub` was told to decrypt with.
+enum Restore<'a> {
+    None,
+    Key(&'a v2::recipient::SecretKeyBundle),
+    Password(&'a [u8]),
+}
+
+impl Restore<'_> {
+    fn asked(&self) -> bool {
+        !matches!(self, Restore::None)
+    }
+}
+
+struct ScrubLine {
+    file: String,
+    format: &'static str,
+    k: usize,
+    readable: usize,
+    total: usize,
+    status: ScrubStatus,
+    /// "not asked", "ok", "failed" or "skipped".
+    restore: &'static str,
+    note: Option<String>,
+}
+
+/// Escapes the handful of characters that would break a JSON string.
+fn jstr(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Every positional argument, skipping options and their values.
+///
+/// `scrub` takes as many containers as you care to name (and any of them may be a
+/// directory), which `one_operand` — written for commands that take exactly one
+/// file — refuses.
+fn operands(cmd: &str, rest: &[String], value_flags: &[&str]) -> Result<Vec<String>, Fail> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let a = &rest[i];
+        if a.starts_with('-') && a.len() > 1 {
+            if a.contains('=') {
+                i += 1;
+            } else if value_flags.contains(&a.as_str()) {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(a.clone());
+        i += 1;
+    }
+    if out.is_empty() {
+        return Err(Fail::usage(format!(
+            "{cmd}: name at least one container or directory"
+        )));
+    }
+    Ok(out)
+}
+
+fn collect_containers(dir: &str, recursive: bool, out: &mut Vec<String>) -> Result<(), Fail> {
+    let entries = fs::read_dir(dir).map_err(|e| Fail::io(format!("read {dir}: {e}")))?;
+    let mut here = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| Fail::io(format!("read {dir}: {e}")))?;
+        let path = entry.path();
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if meta.is_dir() {
+            if recursive {
+                if let Some(s) = path.to_str() {
+                    collect_containers(s, recursive, out)?;
+                }
+            }
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        if name.ends_with(".ksv") || name.ends_with(".ksv.asc") || name.ends_with(".asc") {
+            here.push(path.to_string_lossy().to_string());
+        }
+    }
+    // Directory order is whatever the filesystem feels like; a report that
+    // reshuffles between runs is a report you cannot diff.
+    here.sort();
+    out.extend(here);
+    Ok(())
+}
+
+/// Open, count what survives, and — only if asked — actually decrypt.
+///
+/// Nothing here needs a password to say whether the shards are intact: the
+/// container carries per-shard digests and per-stripe CRCs for exactly this, and
+/// a restore test is a separate, heavier question.
+#[allow(clippy::too_many_lines)]
+fn scrub_one(
+    path: &str,
+    restore: &Restore<'_>,
+    repair_dir: Option<&str>,
+    force: bool,
+) -> ScrubLine {
+    let mut line = ScrubLine {
+        file: path.to_string(),
+        format: "?",
+        k: 0,
+        readable: 0,
+        total: 0,
+        status: ScrubStatus::Ok,
+        restore: if restore.asked() {
+            "skipped"
+        } else {
+            "not asked"
+        },
+        note: None,
+    };
+
+    let mut f = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            line.status = ScrubStatus::Broken;
+            line.note = Some(format!("cannot open: {e}"));
+            return line;
+        }
+    };
+    let mut head = [0u8; 8];
+    let head_ok = matches!(f.read(&mut head), Ok(8));
+
+    if head_ok && head == v2::marker::FP {
+        line.format = "KSV2";
+        if let Err(msg) = scrub_ksv2(&mut f, &mut line, restore, repair_dir, force) {
+            line.status = ScrubStatus::Broken;
+            line.note = Some(msg);
+        }
+        return line;
+    }
+
+    // Not a bare KSV2 container: it is armoured, or it is KSV1, and both of those
+    // are small enough to take into memory — an armoured file is paste-sized by
+    // construction and KSV1 was written for files, not for archives.
+    drop(f);
+    let raw = match fs::read(path) {
+        Ok(r) => r,
+        Err(e) => {
+            line.status = ScrubStatus::Broken;
+            line.note = Some(format!("cannot read: {e}"));
+            return line;
+        }
+    };
+    let raw = match maybe_dearmor(&raw, path) {
+        Ok(r) => r,
+        Err(e) => {
+            line.status = ScrubStatus::Broken;
+            line.note = Some(e.msg);
+            return line;
+        }
+    };
+    if raw.len() >= 8 && raw[..8] == v2::marker::FP {
+        line.format = "KSV2";
+        if let Err(msg) = scrub_ksv2(&mut Cursor::new(raw), &mut line, restore, repair_dir, force) {
+            line.status = ScrubStatus::Broken;
+            line.note = Some(msg);
+        }
+        return line;
+    }
+    line.format = "KSV1";
+    scrub_ksv1(&raw, &mut line, restore, repair_dir, force);
+    line
+}
+
+fn scrub_ksv2<R: Read + Seek>(
+    src: &mut R,
+    line: &mut ScrubLine,
+    restore: &Restore<'_>,
+    repair_dir: Option<&str>,
+    force: bool,
+) -> Result<(), String> {
+    let index = v2::container::scan(src).map_err(|e| e.to_string())?;
+    let health = v2::container::index_shard_health(src, &index).map_err(|e| e.to_string())?;
+    line.k = index.marker.k as usize;
+    line.total = index.marker.n as usize;
+    line.readable = health.iter().filter(|h| **h).count();
+
+    line.status = if line.readable == line.total {
+        ScrubStatus::Ok
+    } else if line.readable >= line.k {
+        ScrubStatus::Degraded
+    } else {
+        ScrubStatus::Lost
+    };
+
+    if line.status == ScrubStatus::Lost {
+        if restore.asked() {
+            line.restore = "skipped";
+        }
+    } else {
+        src.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+        // A restore test that uses the wrong kind of secret is not a failed
+        // restore test, it is a question that was not asked. Saying "failed"
+        // there would send someone looking for a key they never needed.
+        let key = match restore {
+            _ if index.marker.mode == v2::marker::MODE_PASSWORD
+                && !matches!(restore, Restore::Password(_)) =>
+            {
+                line.note =
+                    Some("sealed with a password; pass --password-file to decrypt it".into());
+                None
+            }
+            _ if index.marker.mode == v2::marker::MODE_RECIPIENTS
+                && !matches!(restore, Restore::Key(_)) =>
+            {
+                line.note = Some("sealed to recipients; pass --key to decrypt it".into());
+                None
+            }
+            Restore::Key(sk) => Some(v2::container::OpenKey::Secret(sk)),
+            Restore::Password(p) => Some(v2::container::OpenKey::Password(p)),
+            Restore::None => None,
+        };
+        if let Some(key) = key {
+            match v2::container::verify(src, &key) {
+                Ok(opened) => {
+                    line.restore = "ok";
+                    if opened.plaintext_len == 0 {
+                        line.note = Some("opens to an empty file".into());
+                    }
+                }
+                Err(e) => {
+                    line.restore = "failed";
+                    line.status = ScrubStatus::Broken;
+                    line.note = Some(format!("restore test: {e}"));
+                }
+            }
+        }
+    }
+
+    if let (Some(dir), true) = (repair_dir, line.readable < line.total) {
+        if line.readable < line.k {
+            line.note = Some(match line.note.take() {
+                Some(n) => format!("{n}; not repairable: too few readable shards"),
+                None => "not repairable: too few readable shards".into(),
+            });
+        } else {
+            src.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+            let mut buf = Vec::new();
+            src.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+            match v2::container::repair_bytes(&buf) {
+                Ok((fixed, report)) => {
+                    let name = Path::new(&line.file)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "repaired.ksv".into());
+                    let dest = Path::new(dir).join(name);
+                    let dest = dest.to_string_lossy().to_string();
+                    match write_out(&dest, &fixed, force) {
+                        Ok(()) => {
+                            line.note = Some(format!(
+                                "rebuilt into {dest} ({} shard(s) restored)",
+                                report.repaired
+                            ));
+                        }
+                        Err(e) => {
+                            line.status = ScrubStatus::Broken;
+                            line.note = Some(format!("repair: {}", e.msg));
+                        }
+                    }
+                }
+                Err(e) => {
+                    line.status = ScrubStatus::Broken;
+                    line.note = Some(format!("repair: {e}"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn scrub_ksv1(
+    raw: &[u8],
+    line: &mut ScrubLine,
+    restore: &Restore<'_>,
+    repair_dir: Option<&str>,
+    force: bool,
+) {
+    let report = match inspect(raw) {
+        Ok(r) => r,
+        Err(e) => {
+            line.status = ScrubStatus::Broken;
+            line.note = Some(format!("{e}"));
+            return;
+        }
+    };
+    line.k = report.k;
+    line.total = report.n;
+    line.readable = report.present.len();
+    line.status = if line.readable == line.total {
+        ScrubStatus::Ok
+    } else if line.readable >= line.k {
+        ScrubStatus::Degraded
+    } else {
+        ScrubStatus::Lost
+    };
+    if let (Some(dir), true) = (repair_dir, line.readable < line.total) {
+        if line.readable < line.k {
+            line.note = Some(match line.note.take() {
+                Some(n) => format!("{n}; not repairable: too few readable shards"),
+                None => "not repairable: too few readable shards".into(),
+            });
+        } else {
+            match repair(raw) {
+                Ok(fixed) => {
+                    let name = Path::new(&line.file)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "repaired.ksv".into());
+                    let dest = Path::new(dir).join(name);
+                    let dest = dest.to_string_lossy().to_string();
+                    match write_out(&dest, &fixed, force) {
+                        Ok(()) => {
+                            line.note = Some(format!("rebuilt into {dest}"));
+                        }
+                        Err(e) => {
+                            line.status = ScrubStatus::Broken;
+                            line.note = Some(format!("repair: {}", e.msg));
+                        }
+                    }
+                }
+                Err(e) => {
+                    line.status = ScrubStatus::Broken;
+                    line.note = Some(format!("repair: {e}"));
+                }
+            }
+        }
+    }
+
+    match restore {
+        Restore::None => {}
+        Restore::Key(_) => {
+            line.restore = "skipped";
+            line.note = Some("KSV1 has no recipient slots; --key cannot test it".into());
+        }
+        Restore::Password(pw) => {
+            if line.status == ScrubStatus::Lost {
+                line.restore = "skipped";
+            } else {
+                match open(raw, pw) {
+                    Ok(_) => line.restore = "ok",
+                    Err(e) => {
+                        line.restore = "failed";
+                        line.status = ScrubStatus::Broken;
+                        line.note = Some(format!("restore test: {e}"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `ksv scrub`: the cron-able version of "does my backup still open?".
+///
+/// `verify` answers that once, for one container, with a password on the command
+/// line. A backup that is checked once was checked once. This runs over files or
+/// a directory, says nothing when everything is fine, needs no secret unless you
+/// ask it to decrypt, and puts the verdict in an exit code a scheduler can act
+/// on: 0 all good, 5 damage that is still recoverable, 4 data lost, 1 unreadable.
+fn cmd_scrub(rest: &[String]) -> Result<(), Fail> {
+    check_opts(
+        "scrub",
+        rest,
+        &[
+            "--json",
+            "--quiet",
+            "--recursive",
+            "--repair-dir",
+            "--key",
+            "--password-file",
+            "--force",
+        ],
+    )?;
+    let targets = operands("scrub", rest, &["--repair-dir", "--key", "--password-file"])?;
+    let key_path = arg_val(rest, "--key", "--key");
+    let pw_path = arg_val(rest, "--password-file", "--password-file");
+    if key_path.is_some() && pw_path.is_some() {
+        return Err(Fail::usage(
+            "scrub: pass either --key or --password-file, not both — one restore test per container",
+        ));
+    }
+    let secret = match &key_path {
+        Some(p) => Some(load_secret_key(p)?),
+        None => None,
+    };
+    let pw = match &pw_path {
+        Some(p) => {
+            let text = fs::read_to_string(p).map_err(|e| Fail::io(format!("read {p}: {e}")))?;
+            Some(text.lines().next().unwrap_or_default().as_bytes().to_vec())
+        }
+        None => None,
+    };
+    let restore = match (&secret, &pw) {
+        (Some(sk), _) => Restore::Key(sk),
+        (None, Some(p)) => Restore::Password(p),
+        (None, None) => Restore::None,
+    };
+    let repair_dir = arg_val(rest, "--repair-dir", "--repair-dir");
+    if let Some(dir) = &repair_dir {
+        fs::create_dir_all(dir).map_err(|e| Fail::io(format!("create {dir}: {e}")))?;
+    }
+
+    let mut files = Vec::new();
+    for target in &targets {
+        let meta = fs::metadata(target).map_err(|e| Fail::io(format!("stat {target}: {e}")))?;
+        if meta.is_dir() {
+            let before = files.len();
+            collect_containers(target, flag(rest, "--recursive"), &mut files)?;
+            if files.len() == before {
+                return Err(Fail::usage(format!(
+                    "scrub: no .ksv files in {target} (pass --recursive to look in subdirectories)"
+                )));
+            }
+        } else {
+            files.push(target.clone());
+        }
+    }
+
+    let quiet = flag(rest, "--quiet");
+    let json = flag(rest, "--json");
+    let mut worst = ScrubStatus::Ok;
+    let mut counts = [0usize; 4];
+    for path in &files {
+        let line = scrub_one(path, &restore, repair_dir.as_deref(), flag(rest, "--force"));
+        worst = worst.max(line.status);
+        counts[line.status as usize] += 1;
+        if json {
+            let note = match &line.note {
+                Some(n) => format!(",\"note\":\"{}\"", jstr(n)),
+                None => String::new(),
+            };
+            println!(
+                "{{\"file\":\"{}\",\"format\":\"{}\",\"status\":\"{}\",\"k\":{},\"shards_readable\":{},\"shards_total\":{},\"restore\":\"{}\"{note}}}",
+                jstr(&line.file),
+                line.format,
+                line.status.as_str(),
+                line.k,
+                line.readable,
+                line.total,
+                line.restore
+            );
+            continue;
+        }
+        if quiet && line.status == ScrubStatus::Ok {
+            continue;
+        }
+        let extra = match &line.note {
+            Some(n) => format!("  ({n})"),
+            None => String::new(),
+        };
+        println!(
+            "{:<10}{:<44}{:<6}{}/{} shards readable{}",
+            line.status.as_str(),
+            line.file,
+            line.format,
+            line.readable,
+            line.total,
+            extra
+        );
+        if line.status != ScrubStatus::Ok || !quiet {
+            println!(
+                "{:<10}{:<44}{:<6}restore test: {}",
+                "", "", "", line.restore
+            );
+        }
+    }
+
+    if !json && !quiet {
+        println!();
+        println!(
+            "{} container(s): {} ok, {} degraded, {} broken, {} lost",
+            files.len(),
+            counts[ScrubStatus::Ok as usize],
+            counts[ScrubStatus::Degraded as usize],
+            counts[ScrubStatus::Broken as usize],
+            counts[ScrubStatus::Lost as usize]
+        );
+        if !restore.asked() {
+            println!(
+                "note         no --key or --password-file given: shards were checked, the \
+                 plaintext was not decrypted"
+            );
+        }
+    }
+    if json {
+        println!(
+            "{{\"summary\":true,\"containers\":{},\"ok\":{},\"degraded\":{},\"broken\":{},\"lost\":{}}}",
+            files.len(),
+            counts[ScrubStatus::Ok as usize],
+            counts[ScrubStatus::Degraded as usize],
+            counts[ScrubStatus::Broken as usize],
+            counts[ScrubStatus::Lost as usize]
+        );
+    }
+    if worst == ScrubStatus::Ok {
+        Ok(())
+    } else {
+        Err(Fail {
+            code: worst.exit(),
+            msg: String::new(),
+        })
+    }
 }
 
 // ------------------------------------------------- KSV2: verify/repair/shred
@@ -1450,17 +2022,17 @@ _ksv() {
     local cur prev
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local commands="seal open verify inspect repair shred passwd armor dearmor keygen pubkey self-update completion export-icon help"
+    local commands="seal open verify scrub inspect repair shred passwd armor dearmor keygen pubkey self-update completion export-icon help"
     case "$prev" in
         -o|--out|--password-file|--new-password-file|--to|--count|--seed|--k|--parity)
             _filedir 2>/dev/null || COMPREPLY=( $(compgen -f -- "$cur") ); return ;;
         -p|--password|--new-password) return ;;
         completion) COMPREPLY=( $(compgen -W "bash zsh fish powershell" -- "$cur") ); return ;;
-        seal|open|verify|inspect|repair|shred|passwd|armor|dearmor|keygen|pubkey)
+        seal|open|verify|scrub|inspect|repair|shred|passwd|armor|dearmor|keygen|pubkey)
             COMPREPLY=( $(compgen -f -- "$cur") ); return ;;
     esac
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "--out --password --password-file --new-password --new-password-file --k --parity --fast-kdf --force --armor --json --stdout --quiet --progress --dry-run --ksv2 --chunk --to --key --check --yes --count --seed --deep --version --help" -- "$cur") ); return
+        COMPREPLY=( $(compgen -W "--out --password --password-file --new-password --new-password-file --k --parity --fast-kdf --force --armor --json --stdout --quiet --progress --dry-run --ksv2 --chunk --to --key --check --yes --count --seed --deep --recursive --repair-dir --version --help" -- "$cur") ); return
     fi
     COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
 }
@@ -1475,6 +2047,7 @@ _ksv() {
         'seal:encrypt a file into a KSV1 container'
         'open:decrypt a container, armoured or binary'
         'verify:check a container without writing plaintext'
+        'scrub:health-check files or a directory, exit 5 on repairable damage'
         'inspect:report geometry and damage, no password needed'
         'repair:rebuild all shards from the survivors'
         'shred:destroy shards on purpose, for testing recovery'
@@ -1494,10 +2067,10 @@ _ksv "$@"
 
     const FISH: &str = r#"# ksv completions for fish — put this in ~/.config/fish/completions/ksv.fish
 complete -c ksv -f
-for cmd in seal open verify inspect repair shred passwd self-update completion export-icon
+for cmd in seal open verify scrub inspect repair shred passwd self-update completion export-icon
     complete -c ksv -n "__fish_use_subcommand" -a $cmd
 end
-complete -c ksv -n "__fish_seen_subcommand_from seal open verify inspect repair shred passwd" -a "(__fish_complete_path)"
+complete -c ksv -n "__fish_seen_subcommand_from seal open verify scrub inspect repair shred passwd" -a "(__fish_complete_path)"
 complete -c ksv -s o -l out -d 'output file' -r -F
 complete -c ksv -s p -l password -d 'password, or - for stdin' -r
 complete -c ksv -l password-file -d 'read the password from a file' -r -F
@@ -2286,6 +2859,8 @@ fn run() -> Result<(), Fail> {
             );
             Ok(())
         }
+
+        "scrub" => cmd_scrub(rest),
 
         "self-update" => cmd_self_update(rest),
 
