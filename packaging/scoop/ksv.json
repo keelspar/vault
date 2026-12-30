@@ -1,13 +1,13 @@
 {
-  "version": "0.1.6",
+  "version": "0.2.0",
   "description": "Encrypted container that survives losing shards",
   "homepage": "https://github.com/keelspar/vault",
   "license": "Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/keelspar/vault/releases/download/v0.1.6/ksv-0.1.6-x86_64-pc-windows-msvc.zip",
-      "hash": "b87c76597b5a3c15d427d0892f97cb839d145c603470ecbcdab4ef575fd1c31e",
-      "extract_dir": "ksv-0.1.6-x86_64-pc-windows-msvc",
+      "url": "https://github.com/keelspar/vault/releases/download/v0.2.0/ksv-0.2.0-x86_64-pc-windows-msvc.zip",
+      "hash": "50894574aead74970a3a26bc30f10816e97e0c1397927a009ca029a5861f07bb",
+      "extract_dir": "ksv-0.2.0-x86_64-pc-windows-msvc",
       "bin": "ksv.exe"
     }
   },

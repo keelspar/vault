@@ -2,28 +2,28 @@
 class Ksv < Formula
   desc "Encrypted container that survives losing shards"
   homepage "https://github.com/keelspar/vault"
-  version "0.1.6"
+  version "0.2.0"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
       url "https://github.com/keelspar/vault/releases/download/v#{version}/ksv-#{version}-aarch64-apple-darwin.tar.gz"
-      sha256 "18aac11b2bd5e05e6d38edf3508c98de433af77ef2bb6707455ae54cccfc60ed"
+      sha256 "ec63c761d1654f8e95903fcca0a9b841046f242c3e76025cbb1ddf52088d1725"
     end
     on_intel do
       url "https://github.com/keelspar/vault/releases/download/v#{version}/ksv-#{version}-x86_64-apple-darwin.tar.gz"
-      sha256 "5d82a10eb1af2b0fbf60b3aa46aaf6b4d6f4234979385f9ad54b6460e767b17f"
+      sha256 "80ee6e86397b45cb21d004ef63f4f9a22a9fcce9ac76a5ecb2b40c872039700c"
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/keelspar/vault/releases/download/v#{version}/ksv-#{version}-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "178dae3a6d1fc724a93310c661573b7cbf908bec200899408a3b60eceb3fb4c6"
+      sha256 "a60368076cd29884e95d23ba7bc3c9851c230fa1eed97da30a6b05baf05230ed"
     end
     on_arm do
       url "https://github.com/keelspar/vault/releases/download/v#{version}/ksv-#{version}-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "e6aab88a6b2f59e2e84825642c5930a72e40830bffa8fbf67630f5edfa67ac89"
+      sha256 "eeeffa64a942b12cee077e39cf5b224684a60ec22651af3a8fdd209b4b9451a6"
     end
   end
 
