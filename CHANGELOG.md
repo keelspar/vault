@@ -82,8 +82,10 @@ different product.
   "ksv"`), so `use ksv::…` keeps working. Only the package name in `Cargo.toml`
   and on crates.io changed.
 - Everything else is `0.1.2`: same formats, same exit codes, same MSRV (1.88).
-- The old `keelspar` crate stays on crates.io with `0.1.0`–`0.1.2`; installing it
-  gives you an older build of the same program under a name nobody types.
+- The old `keelspar` crate stays on crates.io as an archive, but `0.1.0`–`0.1.2` are
+  **yanked**: `cargo install keelspar` no longer resolves, while every lockfile that
+  already names it keeps building. The pre-release betas under that name remain
+  installable by exact version.
 
 ## [0.1.2] — 2026-12-26
 

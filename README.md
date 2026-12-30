@@ -161,8 +161,10 @@ compiler requirement later, old compilers feel it first. `cargo install ksv --lo
 builds exactly the versions this release was tested with, which is the answer if a
 resolution error ever mentions `rustc`.
 
-Before `0.1.3` the crate was published as `keelspar` — same code, wrong name, and a
-`cargo install keelspar` still installs the older build. Use `ksv`.
+Before `0.1.3` the crate was published as `keelspar` — same code, wrong name. Those
+versions (`0.1.0`–`0.1.2`) are yanked, so `cargo install keelspar` refuses to resolve
+today; the pre-release betas under that name are still installable if you ask for one by
+number, and still open their own containers. Use `ksv`.
 
 **From git** — always the latest commit, no waiting for a release:
 

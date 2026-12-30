@@ -123,6 +123,9 @@ If you would rather not touch an unsigned binary, build it yourself in one comma
 `cargo install ksv` — or use `ksv self-update`, which refuses to install
 anything whose signature does not verify.
 
+The crate used to be published as `keelspar`. Versions `0.1.0`–`0.1.2` under that
+name are yanked: `cargo install keelspar` will not resolve any more, which is the point.
+
 ## How big a file can it handle?
 
 Whatever the machine's memory allows, and the multiplier is not small: `seal` holds the plaintext, the
